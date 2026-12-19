@@ -1,0 +1,19 @@
+{
+  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "exitCode": 4,
+  "stdout": {
+    "schemaVersion": 1,
+    "status": "failed",
+    "checkId": null,
+    "findings": [],
+    "ci": null,
+    "detailsUrl": null,
+    "error": {
+      "class": "out_of_runs",
+      "code": "daily_run_limit",
+      "message": "daily_run_limit",
+      "resetsAt": "2027-01-01T08:00:00Z",
+      "planUrl": "https://app.counterfactlabs.example/plan"
+    }
+  }
+}

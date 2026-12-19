@@ -1,0 +1,19 @@
+{
+  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "exitCode": 4,
+  "stdout": {
+    "schemaVersion": 1,
+    "status": "failed",
+    "checkId": null,
+    "findings": [],
+    "ci": null,
+    "detailsUrl": null,
+    "error": {
+      "class": "out_of_runs",
+      "code": "beta_daily_limit",
+      "message": "beta_daily_limit",
+      "resetsAt": null,
+      "planUrl": null
+    }
+  }
+}

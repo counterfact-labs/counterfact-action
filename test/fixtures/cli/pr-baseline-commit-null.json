@@ -1,0 +1,48 @@
+{
+  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "exitCode": 0,
+  "stdout": {
+    "schemaVersion": 1,
+    "checkId": "10000000-0000-4000-8000-000000000001",
+    "status": "done",
+    "findings": [
+      {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "title": "Approval is missing",
+        "file": "skills/counterfact/SKILL.md",
+        "line": 7,
+        "severity": "medium",
+        "explanation": "The skill deletes files without asking the user first."
+      }
+    ],
+    "newFindingIds": [
+      "10000000-0000-4000-8000-000000000002"
+    ],
+    "fixedFindingIds": [
+      "10000000-0000-4000-8000-000000000009"
+    ],
+    "fixedFindings": [
+      {
+        "id": "10000000-0000-4000-8000-000000000009",
+        "title": "Two rules conflict",
+        "file": "skills/counterfact/SKILL.md",
+        "line": 31,
+        "severity": "low",
+        "explanation": "Line 31 says always ask, and line 40 says never ask."
+      }
+    ],
+    "ci": {
+      "agentName": "Counterfact skill",
+      "mode": "compare",
+      "ref": "main",
+      "comparison": "compared",
+      "baseline": {
+        "checkId": "10000000-0000-4000-8000-000000000007",
+        "commit": null,
+        "recordedAt": "2026-12-18T20:15:00.000Z"
+      }
+    },
+    "detailsUrl": "https://app.counterfactlabs.com/projects/example",
+    "error": null
+  }
+}

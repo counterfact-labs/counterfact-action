@@ -1,0 +1,5 @@
+{
+  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "exitCode": 1,
+  "stdout": "npx download failed"
+}

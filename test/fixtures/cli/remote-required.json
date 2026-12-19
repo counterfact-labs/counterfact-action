@@ -1,0 +1,17 @@
+{
+  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "exitCode": 1,
+  "stdout": {
+    "schemaVersion": 1,
+    "status": "failed",
+    "checkId": null,
+    "findings": [],
+    "ci": null,
+    "detailsUrl": null,
+    "error": {
+      "class": "input_error",
+      "code": "ci_remote_required",
+      "message": "Counterfact checks in CI need a Git remote named origin. Run the check in a clone of the repository."
+    }
+  }
+}

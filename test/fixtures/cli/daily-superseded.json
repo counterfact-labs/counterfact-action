@@ -1,0 +1,28 @@
+{
+  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "exitCode": 0,
+  "stdout": {
+    "schemaVersion": 1,
+    "checkId": "10000000-0000-4000-8000-000000000001",
+    "status": "done",
+    "findings": [
+      {
+        "id": "10000000-0000-4000-8000-000000000002",
+        "title": "Approval is missing",
+        "file": "skills/counterfact/SKILL.md",
+        "line": 7,
+        "severity": "medium",
+        "explanation": "The skill deletes files without asking the user first."
+      }
+    ],
+    "ci": {
+      "agentName": "Counterfact skill",
+      "mode": "record",
+      "ref": "main",
+      "comparison": "superseded",
+      "baseline": null
+    },
+    "detailsUrl": "https://app.counterfactlabs.com/projects/example",
+    "error": null
+  }
+}

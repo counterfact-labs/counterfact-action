@@ -1,0 +1,54 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { spawn as childSpawn } from 'node:child_process';
+import { copy } from './copy.mjs';
+export const CLI_PACKAGE = '@counterfact-labs/cli@^0.4.0'; // Publication replaces this placeholder.
+export const SCHEMA_VERSION = 1;
+export function cliArgs({ workspace, proposalPath, mode }) {
+  return ['analyze', workspace, '--proposal', proposalPath, '--json', ...('baseline' in mode ? ['--baseline', mode.baseline] : ['--record-baseline', mode.recordBaseline])];
+}
+export async function writeProposal(agent, index, dir) {
+  const file = join(dir, `counterfact-proposal-${index}.json`);
+  await writeFile(file, JSON.stringify({ agentName: agent.name, files: agent.files }), { mode: 0o600 });
+  return file;
+}
+/** @returns {Promise<{exitCode: number | null, stdout: string, timedOut: boolean}>} */
+export function runCli({ command, args, env, cwd, timeoutMs = 900_000, spawn = childSpawn }) {
+  return new Promise(resolve => {
+    let stdout = '', timedOut = false, killTimer, timer;
+    const finish = exitCode => { clearTimeout(timer); clearTimeout(killTimer); resolve({ exitCode, stdout, timedOut }); };
+    let child;
+    try {
+      child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...process.env, ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'inherit'], shell: false });
+    } catch { finish(null); return; }
+    child.stdout.on('data', chunk => { stdout += chunk.toString(); });
+    child.once('error', () => finish(null));
+    child.once('close', code => finish(code));
+    timer = setTimeout(() => {
+      timedOut = true; child.kill('SIGTERM');
+      killTimer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    }, timeoutMs);
+  });
+}
+export function httpsUrl(value) {
+  try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null; } catch { return null; }
+}
+const comparisons = ['compared', 'no_baseline', 'recorded', 'superseded', 'unchanged'];
+const validFindings = findings => Array.isArray(findings) && findings.every(f => f && typeof f.id === 'string' && typeof f.title === 'string' && (f.file === null || typeof f.file === 'string') && (f.line === null || Number.isInteger(f.line)) && (f.explanation === null || typeof f.explanation === 'string'));
+export function classify({ exitCode, stdout, timedOut = false }) {
+  const unreadable = (retryable = true) => ({ kind: 'service', message: copy.unreadableOutput, retryable });
+  if (timedOut) return { kind: 'service', message: copy.timedOut, retryable: true };
+  let json;
+  try { json = JSON.parse(stdout.trim().split(/\r?\n/).at(-1)); } catch { return unreadable(); }
+  if (!json || json.schemaVersion !== SCHEMA_VERSION) return unreadable();
+  const error = json.error;
+  if (error?.class === 'out_of_runs' || exitCode === 4) return { kind: 'out_of_runs', code: error?.code ?? 'runs_exhausted', message: error?.message ?? copy.unreadableOutput, resetsAt: typeof error?.resetsAt === 'string' && Number.isFinite(Date.parse(error.resetsAt)) ? error.resetsAt : null, planUrl: httpsUrl(error?.planUrl) };
+  if (exitCode === 0 && json.status === 'done' && error === null) {
+    if (!json.ci || !comparisons.includes(json.ci.comparison) || !validFindings(json.findings)) return unreadable(false);
+    const compared = json.ci.comparison === 'compared';
+    if (compared && (!Array.isArray(json.newFindingIds) || !validFindings(json.fixedFindings))) return unreadable(false);
+    return { kind: 'ok', result: { comparison: json.ci.comparison, findings: json.findings, newFindings: compared ? json.findings.filter(f => json.newFindingIds.includes(f.id)) : [], fixedFindings: compared ? json.fixedFindings : [], baseline: json.ci.baseline ?? null } };
+  }
+  if (error?.class === 'service_error' || exitCode === 3) return { kind: 'service', message: error?.message ?? copy.unreadableOutput, retryable: true };
+  return { kind: 'input', message: error?.message ?? copy.unreadableOutput };
+}

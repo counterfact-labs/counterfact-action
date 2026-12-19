@@ -1,0 +1,23 @@
+{
+  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "exitCode": 0,
+  "stdout": {
+    "schemaVersion": 1,
+    "checkId": null,
+    "status": "done",
+    "findings": [],
+    "ci": {
+      "agentName": "Counterfact skill",
+      "mode": "record",
+      "ref": "main",
+      "comparison": "unchanged",
+      "baseline": {
+        "checkId": "10000000-0000-4000-8000-000000000007",
+        "commit": "0123456789abcdef0123456789abcdef01234567",
+        "recordedAt": "2026-12-18T20:15:00.000Z"
+      }
+    },
+    "detailsUrl": "https://app.counterfactlabs.com/projects/example",
+    "error": null
+  }
+}

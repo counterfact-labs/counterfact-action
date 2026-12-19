@@ -1,0 +1,16 @@
+{
+  "source": "recorded: counterfact-local fix/ci-cli e77b3d2fc09f19ded76cf52d3228835b7d52a2d3 (source runner; build not yet available)",
+  "exitCode": 1,
+  "stdout": {
+    "schemaVersion": 1,
+    "checkId": null,
+    "status": "failed",
+    "findings": [],
+    "detailsUrl": null,
+    "error": {
+      "class": "input_error",
+      "code": "request_failed",
+      "message": "COUNTERFACT_TOKEN is malformed. Set it to a valid token without spaces or line breaks."
+    }
+  }
+}

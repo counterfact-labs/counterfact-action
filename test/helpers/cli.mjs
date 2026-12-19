@@ -1,0 +1,3 @@
+import { readFile, mkdtemp } from 'node:fs/promises';import { tmpdir } from 'node:os';import { join } from 'node:path';import { fileURLToPath } from 'node:url';
+export async function fixture(name){return JSON.parse(await readFile(new URL(`../fixtures/cli/${name}.json`,import.meta.url),'utf8'));}
+export async function fakeOptions(names=['pr-new-and-fixed']){const dir=await mkdtemp(join(tmpdir(),'cf-cli-'));return {command:[process.execPath,fileURLToPath(new URL('../bin/fake-cli.mjs',import.meta.url))],args:[],cwd:dir,env:{COUNTERFACT_TOKEN:'cf_test',FAKE_CLI_FIXTURES:names.map(n=>fileURLToPath(new URL(`../fixtures/cli/${n}.json`,import.meta.url))).join(','),FAKE_CLI_COUNTER:join(dir,'count'),FAKE_CLI_ARGV_LOG:join(dir,'args')}};}
