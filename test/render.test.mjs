@@ -1,7 +1,21 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { classify } from '../src/cli.mjs';import { fixture } from './helpers/cli.mjs';import { renderComment,renderFindings,renderNotChangedComment,renderForkComment,fitToLimit } from '../src/render.mjs';
+import { renderIssue } from '../src/issue.mjs';
 export async function report(name,label='Counterfact skill'){const f=await fixture(name);return {name:label,outcome:classify({...f,stdout:typeof f.stdout==='string'?f.stdout:JSON.stringify(f.stdout)}),staleBaseline:null};}
 const comment=agents=>renderComment({shortSha:'abc1234',branch:'main',agents});
 test('new and fixed findings with collapsed explanations',async()=>{const body=comment([await report('pr-new-and-fixed')]);assert.match(body,/^<!-- counterfact-action -->/);assert.match(body,/Counterfact checked commit `abc1234`\./);assert.match(body,/\*\*New in this pull request\*\*\n- Approval is missing \(`skills\/counterfact\/SKILL.md`, line 7\)/);assert.match(body,/<details><summary>Explanation<\/summary>/);assert.match(body,/\*\*Fixed by this pull request\*\*\n- Two rules conflict/);assert.doesNotMatch(body,/medium|low|severity|https?:|\]\(/i);});
+test('headline titles from CLI results pass unchanged through the comment and issue',async()=>{
+  const pr=await fixture('pr-new-and-fixed'), daily=await fixture('daily-recorded');
+  pr.stdout.findings[0].title='Your skill deletes files without approval';
+  pr.stdout.fixedFindings[0].title='Your prompt gives conflicting approval rules';
+  daily.stdout.findings[0].title='Your skill deletes files without approval';
+  daily.stdout.findings[1].title='Your prompt gives conflicting approval rules';
+  const agent=output=>({name:'Counterfact skill',outcome:classify({...output,stdout:JSON.stringify(output.stdout)}),sha:'abc123456789'});
+  const bodies=[comment([agent(pr)]),renderIssue({previousBody:null,branch:'main',date:'December 18, 2026',agents:[agent(daily)]})];
+  for(const body of bodies) assert.deepEqual(body.split('\n').filter(line=>line.startsWith('- ')),[
+    '- Your skill deletes files without approval (`skills/counterfact/SKILL.md`, line 7)',
+    '- Your prompt gives conflicting approval rules (`skills/counterfact/SKILL.md`, line 31)',
+  ]);
+});
 test('no new findings',async()=>assert.equal(comment([await report('pr-no-new')]).match(/No new problems found/g).length,1));
 test('no baseline lists all findings with the note',async()=>{const b=comment([await report('pr-no-baseline')]);assert.match(b,/`main` has no recorded/);assert.match(b,/Approval is missing/);assert.match(b,/Two rules conflict/);});
 test('stale baseline names branch and SHA',async()=>{const r=await report('pr-new-and-fixed');r.staleBaseline={commit:'dead123456789'};assert.match(comment([r]),/`main` at commit `dead123`/);});
