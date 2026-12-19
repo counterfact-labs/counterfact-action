@@ -200,6 +200,7 @@ permissions:
   pull-requests: write
 jobs:
   gate:
+    if: github.event_name != 'issue_comment' || contains(github.event.comment.body, '/counterfact')
     runs-on: ubuntu-latest
     outputs:
       allowed: ${{ steps.request.outputs.allowed }}

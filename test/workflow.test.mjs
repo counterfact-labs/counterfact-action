@@ -38,7 +38,7 @@ test('README uses a gate job before check concurrency with one Action step per j
   assert.deepEqual(Object.keys(wf.jobs).sort(), ['check', 'gate']);
   const { gate, check } = wf.jobs;
   assert.equal(gate.concurrency, undefined);
-  assert.equal(gate.if, undefined, 'all comment formats reach the existing exact-command rules');
+  assert.equal(gate.if, "github.event_name != 'issue_comment' || contains(github.event.comment.body, '/counterfact')", 'a loose prefilter; the gate applies the exact-command rules');
   assert.equal(gate.steps.length, 1);
   assert.equal(gate.steps[0].uses, 'counterfact-labs/counterfact-action@v1');
   assert.equal(gate.steps[0].with.mode, 'gate');
@@ -87,4 +87,25 @@ for (const fixture of ['schedule', 'dispatch-daily']) test(`${fixture} neither c
   assert.equal(daily.cancels, false);
   assert.notEqual(daily.group, concurrency(output, '101').group);
   assert.notEqual(daily.group, concurrency({ allowed: 'true', kind: 'pull_request', 'pull-request': '100' }).group);
+});
+
+function gateStarts(event_name, body) {
+  const context = {
+    github: { event_name, event: { comment: { body } } },
+    contains: (value, part) => String(value ?? '').toLowerCase().includes(String(part).toLowerCase()),
+  };
+  return Boolean(evaluate(workflow().jobs.gate.if, context));
+}
+
+test('ordinary comments do not start the gate job', () => {
+  assert.equal(gateStarts('issue_comment', 'thanks!'), false);
+  assert.equal(gateStarts('issue_comment', 'LGTM, merging'), false);
+});
+
+test('every comment that mentions the command, and every other event, starts the gate job', () => {
+  for (const body of ['/counterfact', '  /counterfact', '/COUNTERFACT', '/counterfact please', 'please run /counterfact']) {
+    assert.equal(gateStarts('issue_comment', body), true, body);
+  }
+  assert.equal(gateStarts('schedule', undefined), true);
+  assert.equal(gateStarts('workflow_dispatch', undefined), true);
 });
