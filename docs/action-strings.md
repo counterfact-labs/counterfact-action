@@ -271,13 +271,13 @@ Use Node 22 or later. Run `npm ci`, `npm test`, `npm run typecheck`, and `npm ru
 
 MIT license. Marketplace name: Counterfact, with Counterfact Agent Check as the fallback if that name is unavailable.
 
-## Review diagnostics (Proposed)
+## Review diagnostics (Approved)
 
 | ID | Text | Status |
 |---|---|---|
 | `githubPagesIncomplete` | GitHub returned more pages than the Counterfact Action can read in one check. | Approved |
 | `githubPaginationInvalid` | GitHub returned a pagination link outside this repository. | Approved |
-| `runTimeLimit` | Counterfact reached this check's time limit. | Proposed |
+| `runTimeLimit` | `Counterfact reached this check's 25-minute time limit, so {agentName} was not checked.` | Approved |
 
 ## Action gate follow-up (Proposed)
 

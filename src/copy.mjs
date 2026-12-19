@@ -9,8 +9,8 @@ export const pacificResetTime = iso => new Intl.DateTimeFormat('en-US', {
 export const copy = Object.freeze({
   // Approved: diagnostic for an invalid Action mode.
   modeInvalid: 'The mode input must be check or gate.',
-  // Proposed: bounded run diagnostic, reserving time to report before job timeout.
-  runTimeLimit: "Counterfact reached this check's time limit.",
+  // Approved: warning for the overall check deadline (batch 2, contradiction 2).
+  runTimeLimit: agentName => `Counterfact reached this check's 25-minute time limit, so ${agentName} was not checked.`,
   // Approved: diagnostic when a bounded GitHub lookup cannot establish uniqueness.
   githubPagesIncomplete: 'GitHub returned more pages than the Counterfact Action can read in one check.',
   // Approved: diagnostic for a rejected pagination link.

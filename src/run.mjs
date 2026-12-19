@@ -17,7 +17,6 @@ export async function run(deps) {
   if (target.mode === 'skip') return 0;
   const { env = process.env, github, cli, tempDir, now = Date.now, sleep = delay, readFile = fsReadFile, exists = existsSync } = deps;
   const deadline = now() + 25 * 60_000;
-  const timeLimit = () => ({ kind: 'service', message: copy.runTimeLimit, retryable: false });
   const tokens = [env.CF_ACTION_TOKEN, env.CF_ACTION_GITHUB_TOKEN].filter(Boolean);
   const redact = value => tokens.flatMap(token => [token, toInertText(token), codeText(token)]).reduce((text, token) => text.replaceAll(token, '[redacted]'), String(value));
   const redactTree = value => typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(redactTree) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redactTree(entry)])) : value;
@@ -44,20 +43,21 @@ export async function run(deps) {
     const reports = [];
     let refused;
     for (const [index, agent] of selected.entries()) {
+      const timeLimit = { kind: 'service', message: copy.runTimeLimit(agent.name), retryable: false };
       let outcome = refused;
       if (!outcome) {
         const proposalPath = await writeProposal(agent, index, tempDir);
         outcome = await withRetry(async () => {
           const remaining = deadline - now();
-          if (remaining <= 0) return timeLimit();
+          if (remaining <= 0) return timeLimit;
           const raw = await runCli({ command: cli.command, spawn: cli.spawn, args: cliArgs({ workspace: env.GITHUB_WORKSPACE, proposalPath, mode }), env: { ...env, COUNTERFACT_TOKEN: env.CF_ACTION_TOKEN }, cwd: tempDir, timeoutMs: Math.min(900_000, remaining) });
-          if (raw.timedOut && remaining < 900_000) return timeLimit();
+          if (raw.timedOut && remaining < 900_000) return timeLimit;
           const classified = classify(raw);
-          return classified.kind === 'service' && now() >= deadline ? timeLimit() : classified;
+          return classified.kind === 'service' && now() >= deadline ? timeLimit : classified;
         }, { now, sleep: milliseconds => sleep(Math.min(milliseconds, Math.max(0, deadline - now()))) });
       }
       if (outcome.kind === 'out_of_runs') { refused = outcome; annotate('warning', copy.outOfRunsWarning(agent.name, outcome.message)); }
-      if (outcome.kind === 'service') annotate('warning', copy.unavailableWarning(agent.name, outcome.message));
+      if (outcome.kind === 'service') annotate('warning', outcome === timeLimit ? outcome.message : copy.unavailableWarning(agent.name, outcome.message));
       if (outcome.kind === 'input') annotate('error', copy.cliInputError(agent.name, outcome.message));
       if (daily && outcome.kind === 'ok') {
         const notice = { recorded: copy.baselineRecorded, superseded: copy.baselineSuperseded, unchanged: (_branch, name) => copy.baselineUnchanged(name) }[outcome.result.comparison];
