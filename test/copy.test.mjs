@@ -25,9 +25,10 @@ test('Pacific dates', () => {
   assert.equal(pacificDate('2026-12-19T03:00:00Z'), 'December 18, 2026');
   assert.equal(pacificResetTime('2027-01-01T08:00:00Z'), 'January 1 at 12:00 AM');
 });
-test('the plan link is the only link template', () => assert.equal(copy.planLink('https://console.example/plan'), ' The workspace owner can [compare plans](https://console.example/plan).'));
+test('the plan link is the only link template', () => assert.equal(copy.planLink('https://console.example/plan'), ' The account owner can upgrade on the [plan page](https://console.example/plan).'));
 test('out-of-runs reasons by code', () => {
-  assert.equal(copy.notCheckedReason('daily_run_limit'), "the workspace has used today's Counterfact run.");
+  assert.equal(copy.notCheckedReason('daily_run_limit'), "the account has used today's Counterfact run.");
   assert.equal(copy.notCheckedReason('beta_daily_limit'), "the account's daily Counterfact limit was reached.");
-  assert.equal(copy.notCheckedReason('unknown'), copy.notCheckedReason('runs_exhausted'));
+  assert.equal(copy.notCheckedReason('runs_exhausted'), 'the account has used all its Counterfact runs for this period.');
+  assert.equal(copy.notCheckedReason('unknown'), 'the account has used all its Counterfact runs for this period.');
 });
