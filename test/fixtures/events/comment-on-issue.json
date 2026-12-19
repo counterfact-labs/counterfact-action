@@ -1,0 +1,17 @@
+{
+  "repository": {
+    "default_branch": "main"
+  },
+  "inputs": {},
+  "action": "created",
+  "issue": {
+    "number": 7
+  },
+  "comment": {
+    "body": "/counterfact",
+    "user": {
+      "type": "User",
+      "login": "octo"
+    }
+  }
+}

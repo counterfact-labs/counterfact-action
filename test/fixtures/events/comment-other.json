@@ -1,0 +1,18 @@
+{
+  "repository": {
+    "default_branch": "main"
+  },
+  "inputs": {},
+  "action": "created",
+  "issue": {
+    "number": 7,
+    "pull_request": {}
+  },
+  "comment": {
+    "body": "looks good",
+    "user": {
+      "type": "User",
+      "login": "octo"
+    }
+  }
+}
