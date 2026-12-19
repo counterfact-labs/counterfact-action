@@ -3,8 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveTarget } from './target.mjs';
 import { createGitHub } from './github.mjs';
 import { copy } from './copy.mjs';
-// Replaced by the shared annotation module in Task 10.
-const annotation = (kind, message) => process.stdout.write(`::${kind}::${String(message).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}\n`);
+import { annotate as annotation } from './annotate.mjs';
 export async function gate({ env = process.env, github = undefined, annotate = annotation }) {
   let target, code = 0;
   try {

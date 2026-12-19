@@ -1,0 +1,88 @@
+import { readFile as fsReadFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { copy, pacificDate } from './copy.mjs';
+import { loadConfig, assertFilesExist, ConfigError } from './config.mjs';
+import { changedAgents } from './changes.mjs';
+import { writeProposal, cliArgs, runCli, classify } from './cli.mjs';
+import { withRetry } from './retry.mjs';
+import { renderComment, renderForkComment, renderNotChangedComment } from './render.mjs';
+import { upsertComment } from './comment.mjs';
+import { findIssue, renderIssue, upsertIssue } from './issue.mjs';
+import { annotate as productionAnnotate } from './annotate.mjs';
+
+export async function run(deps) {
+  const { target } = deps;
+  if (target.mode === 'skip') return 0;
+  const { env = process.env, github, cli, tempDir, now = Date.now, sleep = delay, readFile = fsReadFile, exists = existsSync } = deps;
+  const redact = value => [env.CF_ACTION_TOKEN, env.CF_ACTION_GITHUB_TOKEN].filter(Boolean).reduce((text, token) => text.replaceAll(token, '[redacted]'), String(value));
+  const annotate = (kind, text) => (deps.annotate ?? productionAnnotate)(kind, redact(text));
+  async function comment(body) {
+    try { await upsertComment(github, { number: target.number, body: redact(body) }); return 0; }
+    catch (error) {
+      if (error.status === 403) { annotate('error', copy.commentPermission); return 1; }
+      annotate('warning', copy.commentFailed(error.message)); return 0;
+    }
+  }
+  try {
+    if (target.mode === 'invalid') { annotate('error', target.error); return 1; }
+    if (target.mode === 'pull_request' && target.skip === 'fork') { annotate('notice', copy.fork); return await comment(renderForkComment()); }
+    const { agents } = await loadConfig(env.GITHUB_WORKSPACE, readFile);
+    const daily = target.mode === 'daily';
+    const selected = daily ? agents : changedAgents(agents, await github.listPullFiles(target.number));
+    if (!daily && !selected.length) { annotate('notice', copy.noAgentFiles); return await comment(renderNotChangedComment(target.headSha.slice(0, 7))); }
+    assertFilesExist(selected, env.GITHUB_WORKSPACE, exists);
+    if (!env.CF_ACTION_TOKEN?.trim()) { annotate('error', copy.tokenEmpty); return 1; }
+    const payload = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
+    const branch = daily ? target.branch : payload.repository.default_branch;
+    const mode = daily ? { recordBaseline: branch } : { baseline: branch };
+    const reports = [];
+    let refused;
+    for (const [index, agent] of selected.entries()) {
+      let outcome = refused;
+      if (!outcome) {
+        const proposalPath = await writeProposal(agent, index, tempDir);
+        outcome = await withRetry(async () => classify(await runCli({ command: cli.command, spawn: cli.spawn, args: cliArgs({ workspace: env.GITHUB_WORKSPACE, proposalPath, mode }), env: { ...env, COUNTERFACT_TOKEN: env.CF_ACTION_TOKEN }, cwd: tempDir })), { now, sleep });
+      }
+      if (outcome.kind === 'out_of_runs') { refused = outcome; annotate('warning', copy.outOfRunsWarning(agent.name, outcome.message)); }
+      if (outcome.kind === 'service') annotate('warning', copy.unavailableWarning(agent.name, outcome.message));
+      if (outcome.kind === 'input') annotate('error', copy.cliInputError(agent.name, outcome.message));
+      if (daily && outcome.kind === 'ok') {
+        const notice = { recorded: copy.baselineRecorded, superseded: copy.baselineSuperseded, unchanged: (_branch, name) => copy.baselineUnchanged(name) }[outcome.result.comparison];
+        if (notice) annotate('notice', notice(branch, agent.name));
+      }
+      reports.push({ name: agent.name, outcome, sha: daily ? target.sha : target.headSha, staleBaseline: null });
+    }
+    const inputFailed = reports.some(r => r.outcome.kind === 'input');
+    if (daily) {
+      try {
+        const previous = await findIssue(github);
+        const body = renderIssue({ previousBody: previous?.body ?? null, branch, date: pacificDate(new Date(now()).toISOString()), agents: reports });
+        if (body !== null) await upsertIssue(github, redact(body));
+      } catch (error) {
+        if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
+        annotate('warning', copy.issueFailed(branch, error.message));
+      }
+      return inputFailed ? 1 : 0;
+    }
+    let mainHead;
+    for (const report of reports) {
+      if (report.outcome.kind !== 'ok' || report.outcome.result.comparison !== 'compared' || !report.outcome.result.baseline?.commit) continue;
+      const commit = report.outcome.result.baseline.commit;
+      mainHead ??= await github.branchHeadSha(branch);
+      if (commit !== mainHead) {
+        const comparison = await github.compareFiles(commit, mainHead);
+        const agent = selected.find(a => a.name === report.name);
+        if (!comparison.complete || changedAgents([agent], comparison.files).length) report.staleBaseline = { commit };
+      }
+    }
+    const commentFailed = await comment(renderComment({ shortSha: target.headSha.slice(0, 7), branch, agents: reports }));
+    const newCount = reports.reduce((n, r) => n + (r.outcome.kind === 'ok' && r.outcome.result.comparison === 'compared' ? r.outcome.result.newFindings.length : 0), 0);
+    const failOnNew = env.CF_ACTION_FAIL_ON_NEW === 'true' && newCount > 0;
+    if (failOnNew) annotate('error', copy.failOnNew(newCount));
+    return inputFailed || commentFailed || failOnNew ? 1 : 0;
+  } catch (error) {
+    if (error instanceof ConfigError) { annotate('error', error.message); return 1; }
+    annotate('warning', copy.unexpected(error.message)); return 0;
+  }
+}
