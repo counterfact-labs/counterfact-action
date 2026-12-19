@@ -37,3 +37,11 @@ test('GitHubError carries status without exposing the token',async t=>{
 test('branch names are escaped in branchHeadSha',async t=>{
  const g=await gh(t,(req,res)=>{assert.match(req.url,/feature%2Fx/);json(res,{sha:'head'});});assert.equal(await g.branchHeadSha('feature/x'),'head');
 });
+test('custom repository roles retain their effective permission',async t=>{const g=await gh(t,(_req,res)=>json(res,{role_name:'custom-developer',permission:'write'}));assert.equal(await g.permission('octo'),'write');});
+test('pagination limits never turn an incomplete issue or comment lookup into an empty result',async()=>{
+ for(const method of ['listBotIssues','listIssueComments']){
+ let calls=0;const g=createGitHub({apiUrl:'http://fixture.local',repo:'o/r',token:'test',fetch:async()=>{calls++;return new Response('[]',{status:200,headers:{link:'<http://fixture.local/repos/o/r/issues?page='+String(calls+1)+'>; rel="next"'}});}});
+ await assert.rejects(g[method](7),e=>e instanceof GitHubError&&e.status===0);assert.equal(calls,method==='listBotIssues'?10:30);
+ }
+});
+test('a stalled API request times out rather than hanging the workflow',async t=>{const apiUrl=await serve(t,(_req,res)=>{setTimeout(()=>json(res,{}),200);});const g=createGitHub({apiUrl,repo:'o/r',token:'test',timeoutMs:20});await assert.rejects(g.getPull(7),e=>e.name==='TimeoutError'||e.name==='AbortError');});

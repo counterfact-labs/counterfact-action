@@ -4,7 +4,7 @@ export async function resolveTarget({ eventName, payload, defaultBranch, sha }, 
   if (eventName === 'schedule') return { mode: 'daily', branch: defaultBranch, sha };
   if (eventName === 'workflow_dispatch') {
     const input = payload.inputs?.['pull-request'] ?? '';
-    if (input === '') return { mode: 'daily', branch: defaultBranch, sha };
+    if (input === '') return { mode: 'daily', branch: defaultBranch, sha: await github.branchHeadSha(defaultBranch) };
     if (!/^[1-9][0-9]{0,9}$/.test(input)) return { mode: 'invalid', error: copy.prNumberInvalid };
     number = Number(input);
   } else if (eventName === 'issue_comment') {

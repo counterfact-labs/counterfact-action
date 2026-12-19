@@ -1,14 +1,15 @@
+import { copy } from './copy.mjs';
 export class GitHubError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const paths = files => files.flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
-export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, fetch: request = globalThis.fetch }) {
+export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, fetch: request = globalThis.fetch, timeoutMs = 15_000 }) {
   const base = `${apiUrl.replace(/\/$/, '')}/repos/${repo}`;
   async function api(url, method = 'GET', body = undefined) {
     // Pagination must not send the bearer token to an unrelated origin or repository.
-    if (!url.startsWith(`${base}/`) && !url.startsWith(`${base}?`)) throw new GitHubError(0, 'Invalid GitHub pagination URL');
+    if (!url.startsWith(`${base}/`) && !url.startsWith(`${base}?`)) throw new GitHubError(0, copy.githubPaginationInvalid);
     const response = await request(url, {
-      method,
+      method, signal: AbortSignal.timeout(timeoutMs),
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'counterfact-action', 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -21,6 +22,7 @@ export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, f
     for (let page = 0; url && page < max; page++) {
       const { data, next } = await api(url); result.push(...data); url = next;
     }
+    if (url) throw new GitHubError(0, copy.githubPagesIncomplete);
     return result;
   }
   const get = async url => (await api(`${base}${url}`)).data;
@@ -39,7 +41,11 @@ export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, f
       } catch (error) { if (error.status === 404) return { files: [], complete: false }; throw error; }
     },
     async permission(login) {
-      try { const data = await get(`/collaborators/${encodeURIComponent(login)}/permission`); return data.role_name ?? data.permission; }
+      try {
+        const data = await get(`/collaborators/${encodeURIComponent(login)}/permission`);
+        const roles = ['admin', 'maintain', 'write', 'triage', 'read', 'none'];
+        return roles.includes(data.role_name) ? data.role_name : roles.includes(data.permission) ? data.permission : 'none';
+      }
       catch (error) { if (error.status === 404) return 'none'; throw error; }
     },
     async listIssueComments(number) {

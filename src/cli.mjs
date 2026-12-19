@@ -13,20 +13,34 @@ export async function writeProposal(agent, index, dir) {
   return file;
 }
 /** @returns {Promise<{exitCode: number | null, stdout: string, timedOut: boolean}>} */
-export function runCli({ command, args, env, cwd, timeoutMs = 900_000, spawn = childSpawn }) {
+export function runCli({ command, args, env, cwd, timeoutMs = 900_000, killGraceMs = 10_000, spawn = childSpawn }) {
   return new Promise(resolve => {
-    let stdout = '', timedOut = false, killTimer, timer;
-    const finish = exitCode => { clearTimeout(timer); clearTimeout(killTimer); resolve({ exitCode, stdout, timedOut }); };
+    let stdout = '', timedOut = false, killTimer, timer, closed = false, closedCode = null;
+    const finish = exitCode => {
+      closed = true; closedCode = exitCode; clearTimeout(timer);
+      // A launcher can exit while its analysis child ignores SIGTERM.
+      if (timedOut && killTimer) return;
+      resolve({ exitCode, stdout, timedOut });
+    };
     let child;
     try {
-      child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...process.env, ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'inherit'], shell: false });
+      child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...process.env, ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'inherit'], shell: false, detached: process.platform !== 'win32' });
     } catch { finish(null); return; }
     child.stdout.on('data', chunk => { stdout += chunk.toString(); });
     child.once('error', () => finish(null));
     child.once('close', code => finish(code));
+    const terminate = signal => {
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch { /* The process group has already exited. */ }
+    };
     timer = setTimeout(() => {
-      timedOut = true; child.kill('SIGTERM');
-      killTimer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      timedOut = true; terminate('SIGTERM');
+      killTimer = setTimeout(() => {
+        terminate('SIGKILL'); killTimer = undefined;
+        if (closed) finish(closedCode);
+      }, killGraceMs);
     }, timeoutMs);
   });
 }

@@ -7,6 +7,13 @@ export const pacificResetTime = iso => new Intl.DateTimeFormat('en-US', {
 }).format(new Date(iso));
 
 export const copy = Object.freeze({
+  // Proposed: bounded run diagnostic, reserving time to report before job timeout.
+  runTimeLimit: "Counterfact reached this check's time limit.",
+  // Proposed: diagnostic when a bounded GitHub lookup cannot establish uniqueness.
+  githubPagesIncomplete: 'GitHub returned more pages than Counterfact can read in one run.',
+  // Proposed: diagnostic for a rejected pagination link.
+  githubPaginationInvalid: 'GitHub returned a pagination link outside this repository.',
+
   // Proposed (Spec sentences retain their approved wording).
   agentHeading: (agentName) => `### ${agentName}`,
   // Proposed (Spec sentences retain their approved wording).

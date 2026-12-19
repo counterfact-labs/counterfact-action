@@ -8,6 +8,25 @@ test('unchanged keeps baseline commit and time',async()=>{const f=await fixture(
 test('out of runs validates URL and reset time',async()=>{const f=await fixture('out-of-runs');for(const url of ['http://bad','javascript:alert(1)','not a URL']){f.stdout.error.planUrl=url;f.stdout.error.resetsAt='bad';const o=classify({...f,stdout:JSON.stringify(f.stdout)});assert.equal(o.planUrl,null);assert.equal(o.resetsAt,null);}});
 test('done without ci or unknown comparison is not retryable',async()=>{const f=await fixture('done-without-ci');for(const ci of [null,{comparison:'unknown'}]){f.stdout.ci=ci;assert.equal(classify({...f,stdout:JSON.stringify(f.stdout)}).retryable,false);}});
 test('malformed finding arrays in a saved result are not retried',async()=>{const f=await fixture('pr-new-and-fixed');f.stdout.findings='wrong';assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}),{kind:'service',message:"Counterfact's output could not be read.",retryable:false});});
-test('timeout is a retryable service failure',async()=>{const o=await fakeOptions();o.env.FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100})).kind,'service');});
+test('timeout is a retryable service failure',async()=>{const o=await fakeOptions();o.env.FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100,killGraceMs:100})).kind,'service');});
 test('runs from temp with token and CI; captures stdout',async()=>{const o=await fakeOptions();const raw=await runCli(o);assert.match(raw.stdout,/schemaVersion/);assert.doesNotMatch(raw.stdout,/cf_test/);assert.deepEqual(JSON.parse((await readFile(o.env.FAKE_CLI_ARGV_LOG,'utf8')).trim()),{args:[],cwd:o.cwd,ci:'true',hasToken:true});});
 test('spawn failures are classified as service errors',async()=>assert.equal(classify(await runCli({command:['/does-not-exist'],args:[],env:{},cwd:'/tmp'})).kind,'service'));
+test('timeout terminates a launcher and its analysis child',async()=>{
+ const {writeFile}=await import('node:fs/promises');const {join}=await import('node:path');const {setTimeout:delay}=await import('node:timers/promises');
+ const o=await fakeOptions();const pidFile=join(o.cwd,'child.pid');const script=join(o.cwd,'launcher.mjs');
+ await writeFile(script,`import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'});writeFileSync(${JSON.stringify(pidFile)},String(child.pid));setInterval(()=>{},1000);`);
+ const pending=runCli({command:[process.execPath,script],args:[],env:{},cwd:o.cwd,timeoutMs:200,killGraceMs:100});
+ const result=await Promise.race([pending,delay(1200,'still-running')]);
+ if(result==='still-running'){const pid=Number(await readFile(pidFile,'utf8'));try{process.kill(pid,'SIGKILL');}catch{/* Already gone. */}await pending;}
+ assert.notEqual(result,'still-running','the analysis child must not outlive the CLI timeout');
+});
+test('timeout escalation survives launcher exit when its child ignores SIGTERM',async()=>{
+ const {writeFile}=await import('node:fs/promises');const {join}=await import('node:path');const {setTimeout:delay}=await import('node:timers/promises');
+ const o=await fakeOptions();const heartbeat=join(o.cwd,'heartbeat');const pidFile=join(o.cwd,'pid');const worker=join(o.cwd,'worker.mjs');const launcher=join(o.cwd,'launcher.mjs');
+ await writeFile(worker,`import {appendFileSync} from 'node:fs';process.on('SIGTERM',()=>{});setInterval(()=>appendFileSync(${JSON.stringify(heartbeat)},'x'),20);`);
+ await writeFile(launcher,`import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';const child=spawn(process.execPath,[${JSON.stringify(worker)}],{stdio:'ignore'});writeFileSync(${JSON.stringify(pidFile)},String(child.pid));setInterval(()=>{},1000);`);
+ const result=await runCli({command:[process.execPath,launcher],args:[],env:{},cwd:o.cwd,timeoutMs:200,killGraceMs:100});assert.equal(result.timedOut,true);
+ const before=await readFile(heartbeat,'utf8');await delay(100);const after=await readFile(heartbeat,'utf8');
+ try{process.kill(Number(await readFile(pidFile,'utf8')),'SIGKILL');}catch{/* Already terminated. */}
+ assert.equal(after,before,'SIGKILL must stop the child before timeout cleanup completes');
+});

@@ -2,11 +2,12 @@ import { readFile as fsReadFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { copy, pacificDate } from './copy.mjs';
+import { toInertText } from './inert.mjs';
 import { loadConfig, assertFilesExist, ConfigError } from './config.mjs';
 import { changedAgents } from './changes.mjs';
 import { writeProposal, cliArgs, runCli, classify } from './cli.mjs';
 import { withRetry } from './retry.mjs';
-import { renderComment, renderForkComment, renderNotChangedComment } from './render.mjs';
+import { renderComment, renderForkComment, renderNotChangedComment, codeText } from './render.mjs';
 import { upsertComment } from './comment.mjs';
 import { findIssue, renderIssue, upsertIssue } from './issue.mjs';
 import { annotate as productionAnnotate } from './annotate.mjs';
@@ -15,7 +16,11 @@ export async function run(deps) {
   const { target } = deps;
   if (target.mode === 'skip') return 0;
   const { env = process.env, github, cli, tempDir, now = Date.now, sleep = delay, readFile = fsReadFile, exists = existsSync } = deps;
-  const redact = value => [env.CF_ACTION_TOKEN, env.CF_ACTION_GITHUB_TOKEN].filter(Boolean).reduce((text, token) => text.replaceAll(token, '[redacted]'), String(value));
+  const deadline = now() + 25 * 60_000;
+  const timeLimit = () => ({ kind: 'service', message: copy.runTimeLimit, retryable: false });
+  const tokens = [env.CF_ACTION_TOKEN, env.CF_ACTION_GITHUB_TOKEN].filter(Boolean);
+  const redact = value => tokens.flatMap(token => [token, toInertText(token), codeText(token)]).reduce((text, token) => text.replaceAll(token, '[redacted]'), String(value));
+  const redactTree = value => typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(redactTree) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redactTree(entry)])) : value;
   const annotate = (kind, text) => (deps.annotate ?? productionAnnotate)(kind, redact(text));
   async function comment(body) {
     try { await upsertComment(github, { number: target.number, body: redact(body) }); return 0; }
@@ -42,7 +47,14 @@ export async function run(deps) {
       let outcome = refused;
       if (!outcome) {
         const proposalPath = await writeProposal(agent, index, tempDir);
-        outcome = await withRetry(async () => classify(await runCli({ command: cli.command, spawn: cli.spawn, args: cliArgs({ workspace: env.GITHUB_WORKSPACE, proposalPath, mode }), env: { ...env, COUNTERFACT_TOKEN: env.CF_ACTION_TOKEN }, cwd: tempDir })), { now, sleep });
+        outcome = await withRetry(async () => {
+          const remaining = deadline - now();
+          if (remaining <= 0) return timeLimit();
+          const raw = await runCli({ command: cli.command, spawn: cli.spawn, args: cliArgs({ workspace: env.GITHUB_WORKSPACE, proposalPath, mode }), env: { ...env, COUNTERFACT_TOKEN: env.CF_ACTION_TOKEN }, cwd: tempDir, timeoutMs: Math.min(900_000, remaining) });
+          if (raw.timedOut && remaining < 900_000) return timeLimit();
+          const classified = classify(raw);
+          return classified.kind === 'service' && now() >= deadline ? timeLimit() : classified;
+        }, { now, sleep: milliseconds => sleep(Math.min(milliseconds, Math.max(0, deadline - now()))) });
       }
       if (outcome.kind === 'out_of_runs') { refused = outcome; annotate('warning', copy.outOfRunsWarning(agent.name, outcome.message)); }
       if (outcome.kind === 'service') annotate('warning', copy.unavailableWarning(agent.name, outcome.message));
@@ -57,7 +69,7 @@ export async function run(deps) {
     if (daily) {
       try {
         const previous = await findIssue(github);
-        const body = renderIssue({ previousBody: previous?.body ?? null, branch, date: pacificDate(new Date(now()).toISOString()), agents: reports });
+        const body = renderIssue({ previousBody: previous?.body ?? null, branch: redact(branch), date: pacificDate(new Date(now()).toISOString()), agents: redactTree(reports) });
         if (body !== null) await upsertIssue(github, redact(body));
       } catch (error) {
         if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
@@ -68,6 +80,7 @@ export async function run(deps) {
     let mainHead;
     for (const report of reports) {
       if (report.outcome.kind !== 'ok' || report.outcome.result.comparison !== 'compared' || !report.outcome.result.baseline?.commit) continue;
+      if (now() >= deadline) break;
       const commit = report.outcome.result.baseline.commit;
       mainHead ??= await github.branchHeadSha(branch);
       if (commit !== mainHead) {
@@ -76,7 +89,7 @@ export async function run(deps) {
         if (!comparison.complete || changedAgents([agent], comparison.files).length) report.staleBaseline = { commit };
       }
     }
-    const commentFailed = await comment(renderComment({ shortSha: target.headSha.slice(0, 7), branch, agents: reports }));
+    const commentFailed = await comment(renderComment({ shortSha: target.headSha.slice(0, 7), branch: redact(branch), agents: redactTree(reports) }));
     const newCount = reports.reduce((n, r) => n + (r.outcome.kind === 'ok' && r.outcome.result.comparison === 'compared' ? r.outcome.result.newFindings.length : 0), 0);
     const failOnNew = env.CF_ACTION_FAIL_ON_NEW === 'true' && newCount > 0;
     if (failOnNew) annotate('error', copy.failOnNew(newCount));

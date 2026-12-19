@@ -1,0 +1,38 @@
+name: Counterfact
+# Proposed wording; see docs/action-strings.md.
+description: Check an agent's prompt, tools, and configuration once a day and on request in pull requests.
+author: Counterfact Labs
+branding: { icon: check-circle, color: blue }
+inputs:
+  token:
+    description: A Counterfact CI token, stored as a repository secret.
+    required: true
+  fail-on-new:
+    description: Fail a requested pull request check when the pull request adds findings.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: 22
+    - shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+    - id: gate
+      shell: bash
+      env:
+        CF_ACTION_GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/src/gate.mjs"
+    - if: steps.gate.outputs.checkout == 'true'
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        ref: ${{ steps.gate.outputs.ref }}
+        persist-credentials: false
+    - shell: bash
+      env:
+        CF_ACTION_TARGET: ${{ steps.gate.outputs.target }}
+        CF_ACTION_TOKEN: ${{ inputs.token }}
+        CF_ACTION_FAIL_ON_NEW: ${{ inputs.fail-on-new }}
+        CF_ACTION_GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/src/main.mjs"
