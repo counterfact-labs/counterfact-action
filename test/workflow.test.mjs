@@ -80,12 +80,13 @@ for (const fixture of ['comment-request', 'comment-request-padded', 'dispatch-pr
   assert.notEqual(accepted.group, concurrency({ ...output, 'pull-request': '8' }).group);
 });
 
-for (const fixture of ['schedule', 'dispatch-daily']) test(`${fixture} neither cancels nor replaces another daily run`, async t => {
+for (const fixture of ['schedule', 'dispatch-daily']) test(`${fixture} waits for another daily run instead of overlapping or cancelling it`, async t => {
   const { output } = await runGate(t, { fixture });
   const daily = concurrency(output);
   assert.equal(daily.starts, true);
   assert.equal(daily.cancels, false);
-  assert.notEqual(daily.group, concurrency(output, '101').group);
+  assert.equal(daily.group, concurrency(output, '101').group);
+  assert.equal(daily.group, 'counterfact-daily-default-branch');
   assert.notEqual(daily.group, concurrency({ allowed: 'true', kind: 'pull_request', 'pull-request': '100' }).group);
 });
 

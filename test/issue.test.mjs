@@ -14,3 +14,46 @@ test('deleted issue is recreated once',async()=>{const gh=createFakeGitHub();con
 test('broken, nested, and unmatched markers are ignored and checked agents rebuilt',async()=>{for(const body of ['<!-- counterfact-agent:QQ -->\nbroken','<!-- counterfact-agent:??? -->\nbroken\n<!-- /counterfact-agent -->','<!-- counterfact-agent:QQ -->\n<!-- counterfact-agent:Qg -->\nx\n<!-- /counterfact-agent -->'])assert.equal(parseSections(body).size,0);const b=render([await daily('A')],'edited body');assert.equal(parseSections(b).size,1);});
 test('oversized issues drop explanations with paired section markers',async()=>{const d=await daily('A');d.outcome.result.findings=Array.from({length:400},(_,i)=>({title:'Finding '+i,file:null,line:null,explanation:'x'.repeat(400)}));const b=render([d]);assert.ok(b.length<=60000);assert.match(b,/more explanations were left out/);assert.equal(parseSections(b).size,1);});
 test('issue model content is inert and has no links',async()=>{const d=await daily('@team');d.outcome.result.findings[0].explanation='see [x](https://x) @arya #123 <a href="x">';const b=render([d]);assert.doesNotMatch(b,/https:\/\/|\]\(https|@arya|@team|<a /);});
+
+const at = async (name, fixtureName, startedAt) => ({ ...await daily(name, fixtureName), startedAt });
+const T1 = '2026-12-18T14:23:00.000Z', T2 = '2026-12-18T15:00:00.000Z', T3 = '2026-12-19T14:23:00.000Z';
+
+test('an older recorded result never replaces the newer section already shown', async () => {
+  const newer = render([await at('A', 'daily-recorded-clean', T2)]);
+  assert.equal(render([await at('A', 'daily-recorded', T1)], newer), null);
+});
+
+test('an older failure adds no notice above a newer result', async () => {
+  const newer = render([await at('A', 'daily-recorded', T2)]);
+  for (const f of ['service-unavailable', 'out-of-runs']) assert.equal(render([await at('A', f, T1)], newer), null);
+});
+
+test('a newer recorded result replaces the section and records when its check started', async () => {
+  const older = render([await at('A', 'daily-recorded', T2)]);
+  const newer = render([await at('A', 'daily-recorded-clean', T3)], older);
+  assert.match(parseSections(newer).get('A'), /No problems found/);
+  assert.ok(parseSections(newer).get('A').includes(`<!-- counterfact-started:${T3} -->`));
+});
+
+test('only the agents with newer results change when another agent result is older', async () => {
+  const shown = render([await at('A', 'daily-recorded', T2), await at('B', 'daily-recorded', T2)]);
+  const mixed = render([await at('A', 'daily-recorded-clean', T1), await at('B', 'daily-recorded-clean', T3)], shown);
+  assert.equal(parseSections(mixed).get('A'), parseSections(shown).get('A'));
+  assert.match(parseSections(mixed).get('B'), /No problems found/);
+});
+
+test('a section saved without a start time is replaced by any result', async () => {
+  const legacy = render([await daily('A')]).replace(/<!-- counterfact-started:[^>]* -->\n/g, '');
+  assert.match(parseSections(render([await at('A', 'daily-recorded-clean', T1)], legacy)).get('A'), /No problems found/);
+});
+
+test('a healthy unchanged check removes an earlier failure notice and keeps the findings', async () => {
+  const recorded = render([await at('A', 'daily-recorded', T1)]);
+  const failed = render([await at('A', 'service-unavailable', T2)], recorded);
+  assert.match(failed, /could not run because Counterfact was unavailable/);
+  const recovered = render([await at('A', 'daily-unchanged', T3)], failed);
+  assert.notEqual(recovered, null);
+  assert.doesNotMatch(recovered, /could not run|did not run|last check that ran/);
+  assert.equal(parseSections(recovered).get('A'), parseSections(recorded).get('A'));
+  assert.equal(render([await at('A', 'daily-unchanged', T3)], recovered), null);
+});

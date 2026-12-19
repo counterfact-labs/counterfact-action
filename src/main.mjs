@@ -8,7 +8,7 @@ import { copy } from './copy.mjs';
 export async function main(env = process.env) {
   try {
     const target = JSON.parse(env.CF_ACTION_TARGET);
-    return await run({ env, target, readFile, github: createGitHub({ apiUrl: env.GITHUB_API_URL, token: env.CF_ACTION_GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), cli: { command: ['npx', '--yes', CLI_PACKAGE] }, tempDir: env.RUNNER_TEMP });
+    return await run({ env, target, readFile, github: createGitHub({ apiUrl: env.GITHUB_API_URL, token: env.CF_ACTION_GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY }), cli: { command: ['npx', '--yes', CLI_PACKAGE], resolve: ['npx', '--yes', '--package', CLI_PACKAGE, '--call', 'true'] }, tempDir: env.RUNNER_TEMP });
   } catch (error) {
     let message = error.message;
     for (const token of [env.CF_ACTION_TOKEN, env.CF_ACTION_GITHUB_TOKEN].filter(Boolean)) message = message.replaceAll(token, '[redacted]');

@@ -30,3 +30,30 @@ test('assertFilesExist rejects missing files and directories',async()=>{
  await writeFile(join(dir,'ok.md'),'prompt');
  assert.doesNotThrow(()=>assertFilesExist([{name:'A',files:[{path:'ok.md'}]}],dir));
 });
+
+test('agent names are trimmed the way the CLI and server trim them', () => {
+  const config = parseConfig(text({ version: 1, agents: [{ name: '  Agent ', files: [{ path: 'a.md', role: 'prompt' }] }] }));
+  assert.equal(config.agents[0].name, 'Agent');
+});
+
+test('names that differ only by outer spaces are duplicates', () => {
+  const config = text({ version: 1, agents: [
+    { name: 'Agent', files: [{ path: 'a.md', role: 'prompt' }] },
+    { name: ' Agent ', files: [{ path: 'b.md', role: 'prompt' }] },
+  ] });
+  assert.throws(() => parseConfig(config), { name: 'Error', message: 'Two agents in counterfact.yml are named "Agent". Give each agent a different name.' });
+});
+
+test('a whitespace-only name is refused as a missing name', () => {
+  for (const name of [' ', '\t\t']) {
+    assert.throws(() => parseConfig(text({ version: 1, agents: [{ name, files: [{ path: 'a.md', role: 'prompt' }] }] })), /name of 1 to 200/);
+  }
+});
+
+test('file paths longer than the CLI accepts are refused with the agent named', () => {
+  const ok = 'd/'.repeat(255) + 'ab';
+  assert.equal(ok.length, 512);
+  assert.equal(parseConfig(text({ version: 1, agents: [{ name: 'A', files: [{ path: ok, role: 'prompt' }] }] })).agents[0].files[0].path, ok);
+  assert.throws(() => parseConfig(text({ version: 1, agents: [{ name: 'A', files: [{ path: ok + 'c', role: 'prompt' }] }] })),
+    { message: 'A file path of agent "A" in counterfact.yml is longer than 512 characters. Shorten the path or move the file.' });
+});

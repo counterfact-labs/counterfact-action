@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { readFile } from 'node:fs/promises';
-import { cliArgs,writeProposal,runCli,classify } from '../src/cli.mjs';import { fakeOptions,fixture } from './helpers/cli.mjs';
+import { cliArgs,writeProposal,runCli,classify,cliEnvironment,CLI_PACKAGE,CLI_VERSION } from '../src/cli.mjs';import { fakeOptions,fixture } from './helpers/cli.mjs';
 for(const [mode,flag] of [[{baseline:'main'},'--baseline'],[{recordBaseline:'main'},'--record-baseline']])test(`args ${flag}`,()=>assert.deepEqual(cliArgs({workspace:'/w',proposalPath:'/p',mode}),['analyze','/w','--proposal','/p','--json',flag,'main']));
 test('writes the agent identity and relative paths to the proposal',async()=>{const o=await fakeOptions();const p=await writeProposal({name:'A',files:[{path:'a.md',role:'prompt'}]},0,o.cwd);assert.deepEqual(JSON.parse(await readFile(p,'utf8')),{agentName:'A',files:[{path:'a.md',role:'prompt'}]});});
 for(const [name,kind] of [['pr-new-and-fixed','ok'],['pr-no-baseline','ok'],['daily-recorded','ok'],['daily-superseded','ok'],['daily-unchanged','ok'],['out-of-runs','out_of_runs'],['daily-run-limit','out_of_runs'],['legacy-daily-limit','out_of_runs'],['run-capacity','service'],['service-unavailable','service'],['service-unreachable','service'],['garbage','service'],['done-without-ci','service'],['remote-required','input'],['input-empty-token','input']])test(`classifies ${name} as ${kind}`,async()=>assert.equal(classify(await runCli(await fakeOptions([name]))).kind,kind));
@@ -8,8 +8,8 @@ test('unchanged keeps baseline commit and time',async()=>{const f=await fixture(
 test('out of runs validates URL and reset time',async()=>{const f=await fixture('out-of-runs');for(const url of ['http://bad','javascript:alert(1)','not a URL']){f.stdout.error.planUrl=url;f.stdout.error.resetsAt='bad';const o=classify({...f,stdout:JSON.stringify(f.stdout)});assert.equal(o.planUrl,null);assert.equal(o.resetsAt,null);}});
 test('done without ci or unknown comparison is not retryable',async()=>{const f=await fixture('done-without-ci');for(const ci of [null,{comparison:'unknown'}]){f.stdout.ci=ci;assert.equal(classify({...f,stdout:JSON.stringify(f.stdout)}).retryable,false);}});
 test('malformed finding arrays in a saved result are not retried',async()=>{const f=await fixture('pr-new-and-fixed');f.stdout.findings='wrong';assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}),{kind:'service',message:"Counterfact's output could not be read.",retryable:false});});
-test('timeout is a retryable service failure',async()=>{const o=await fakeOptions();o.env.FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100,killGraceMs:100})).kind,'service');});
-test('runs from temp with token and CI; captures stdout',async()=>{const o=await fakeOptions();const raw=await runCli(o);assert.match(raw.stdout,/schemaVersion/);assert.doesNotMatch(raw.stdout,/cf_test/);assert.deepEqual(JSON.parse((await readFile(o.env.FAKE_CLI_ARGV_LOG,'utf8')).trim()),{args:[],cwd:o.cwd,ci:'true',hasToken:true});});
+test('timeout is a retryable service failure',async()=>{const o=await fakeOptions();o.env.CF_FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100,killGraceMs:100})).kind,'service');});
+test('runs from temp with token and CI; captures stdout',async()=>{const o=await fakeOptions();const raw=await runCli(o);assert.match(raw.stdout,/schemaVersion/);assert.doesNotMatch(raw.stdout,/cf_test/);const logged=JSON.parse((await readFile(o.env.CF_FAKE_CLI_ARGV_LOG,'utf8')).trim());delete logged.envKeys;assert.deepEqual(logged,{args:[],cwd:o.cwd,ci:'true',hasToken:true});});
 test('spawn failures are classified as service errors',async()=>assert.equal(classify(await runCli({command:['/does-not-exist'],args:[],env:{},cwd:'/tmp'})).kind,'service'));
 test('timeout terminates a launcher and its analysis child',async()=>{
  const {writeFile}=await import('node:fs/promises');const {join}=await import('node:path');const {setTimeout:delay}=await import('node:timers/promises');
@@ -29,4 +29,32 @@ test('timeout escalation survives launcher exit when its child ignores SIGTERM',
  const before=await readFile(heartbeat,'utf8');await delay(100);const after=await readFile(heartbeat,'utf8');
  try{process.kill(Number(await readFile(pidFile,'utf8')),'SIGKILL');}catch{/* Already terminated. */}
  assert.equal(after,before,'SIGKILL must stop the child before timeout cleanup completes');
+});
+
+test('the CLI child environment is built explicitly and holds no GitHub or other secret tokens', () => {
+  const env = {
+    PATH: '/usr/bin', HOME: '/home/runner', RUNNER_TEMP: '/tmp/runner', HTTPS_PROXY: 'http://proxy.example.test',
+    CF_RELAY_URL: 'https://relay.example.test', COUNTERFACT_URL: 'https://console.example.test',
+    CF_ACTION_TOKEN: 'cfc1.secret', CF_ACTION_GITHUB_TOKEN: 'ghs_action', CF_ACTION_TARGET: '{}', CF_ACTION_FAIL_ON_NEW: 'true',
+    GITHUB_TOKEN: 'ghs_env', GH_TOKEN: 'ghs_gh', GITHUB_PAT: 'ghp_pat', ACTIONS_RUNTIME_TOKEN: 'runtime', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc',
+    NODE_AUTH_TOKEN: 'npm', NPM_TOKEN: 'npm', INPUT_TOKEN: 'cfc1.secret', ANTHROPIC_API_KEY: 'sk', CF_SOME_SECRET: 'x', COUNTERFACT_TOKEN: 'stale',
+    GITHUB_REPOSITORY: 'team/repo', SSH_AUTH_SOCK: '/tmp/agent',
+  };
+  assert.deepEqual(cliEnvironment(env), {
+    PATH: '/usr/bin', HOME: '/home/runner', RUNNER_TEMP: '/tmp/runner', HTTPS_PROXY: 'http://proxy.example.test',
+    CF_RELAY_URL: 'https://relay.example.test', COUNTERFACT_URL: 'https://console.example.test', COUNTERFACT_TOKEN: 'cfc1.secret',
+  });
+});
+
+test('runCli passes only the given environment, not the Action process environment', async () => {
+  const o = await fakeOptions();
+  process.env.CF_ACTION_GITHUB_TOKEN_PROBE = 'ghs_probe';
+  try { await runCli(o); } finally { delete process.env.CF_ACTION_GITHUB_TOKEN_PROBE; }
+  const logged = JSON.parse((await readFile(o.env.CF_FAKE_CLI_ARGV_LOG, 'utf8')).trim());
+  assert.deepEqual(logged.envKeys, [...Object.keys(o.env), 'CI'].sort());
+});
+
+test('the Action pins one exact CLI version', () => {
+  assert.equal(CLI_VERSION, '0.4.0');
+  assert.equal(CLI_PACKAGE, '@counterfact-labs/cli@0.4.0');
 });

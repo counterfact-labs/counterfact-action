@@ -247,7 +247,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.allowed == 'true'
     concurrency:
-      group: counterfact-${{ needs.gate.outputs.kind }}-${{ needs.gate.outputs.pull-request || github.run_id }}
+      group: counterfact-${{ needs.gate.outputs.kind }}-${{ needs.gate.outputs.pull-request || 'default-branch' }}
       cancel-in-progress: ${{ needs.gate.outputs.kind == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -265,7 +265,7 @@ Keep both jobs, and do not add a checkout step. The gate job accepts or rejects 
 
 The workflow starts at 14:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. Each analysis uses one run from the account's plan. When the account has no runs left, the remaining agents wait for a later daily check.
 
-The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or the account has no runs left, the issue keeps the previous findings and adds a line that says why. Counterfact keeps updating a closed issue without reopening it, and if the issue is deleted, Counterfact creates a new one on the next daily check. Removing an agent from `counterfact.yml` removes its section.
+The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or the account has no runs left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. Counterfact keeps updating a closed issue without reopening it, and if the issue is deleted, Counterfact creates a new one on the next daily check. Removing an agent from `counterfact.yml` removes its section.
 
 ## Requested pull request checks
 
@@ -273,7 +273,7 @@ To request a check, someone with admin, maintain, or write access comments `/cou
 
 Counterfact checks only the agents whose files the pull request changes, and it checks draft pull requests too. It skips closed pull requests and pull requests from forks, and on a fork's pull request it posts a comment saying that forks are not checked yet. A newer accepted request on the same pull request cancels a queued or running check. Pushing new commits does not start another check.
 
-Requests from people without write access, comments from bots, and rejected commands cannot cancel an accepted check. Each daily check has its own concurrency group, so it never cancels another check. The gate job posts the fork reply without entering the check job's concurrency group.
+Requests from people without write access, comments from bots, and rejected commands cannot cancel an accepted check. Daily checks share one concurrency group, so a daily check waits for a running one to finish instead of overlapping or cancelling it. When several daily checks wait, GitHub keeps only the newest. The gate job posts the fork reply without entering the check job's concurrency group.
 
 The comment names the checked commit and compares its findings with the default branch's recorded check. When the default branch has no recorded check, the comment lists every finding. When the default branch changed the agent's files after its recorded check, the comment says that the comparison uses the older check. The comment includes finding titles, paths, and explanations, and it does not link to results in the console.
 
@@ -321,4 +321,16 @@ The metadata and README snapshots above include every approved input description
 |---|---|---|---|
 | `modeInvalid` | error | `The mode input must be check or gate.` | Approved |
 
-The `gate` job starts without concurrency, checkout, or a Counterfact token. Only `allowed: 'true'` starts `check`. Daily groups include the workflow ID; accepted pull request groups use the validated number. Authorized fork replies retain the approved `fork`, `commentPermission`, and `commentFailed` wording above.
+The `gate` job starts without concurrency, checkout, or a Counterfact token. Only `allowed: 'true'` starts `check`. Daily checks share one group and wait rather than cancel; accepted pull request groups use the validated number. Authorized fork replies retain the approved `fork`, `commentPermission`, and `commentFailed` wording above.
+
+## Release review follow-up (Approved December 19)
+
+These strings and README changes were added after the CI review and approved on December 19, 2026. The README and workflow snapshots above already include them.
+
+| ID | Kind | Text | Status |
+|---|---|---|---|
+| `cliUnavailable` | error | `The Counterfact CLI {version} could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.` | Approved |
+| `configPathLength` | error | `A file path of agent "{name}" in counterfact.yml is longer than 512 characters. Shorten the path or move the file.` | Approved |
+| R11 | Issue updates, added sentences | `The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later.` | Approved |
+| R14 | Gate and concurrency behavior, replaced sentences | `Daily checks share one concurrency group, so a daily check waits for a running one to finish instead of overlapping or cancelling it. When several daily checks wait, GitHub keeps only the newest.` | Approved |
+| Workflow | Daily concurrency group | `counterfact-${{ needs.gate.outputs.kind }}-${{ needs.gate.outputs.pull-request \|\| 'default-branch' }}`, with `cancel-in-progress` true only for pull requests | Approved |

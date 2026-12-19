@@ -6,6 +6,8 @@ import { copy } from './copy.mjs';
 
 /** @typedef {{name: string, files: Array<{path: string, role: string}>}} Agent */
 export class ConfigError extends Error {}
+// The CLI's proposal schema accepts paths of at most 512 characters.
+const MAX_PATH_LENGTH = 512;
 const fail = message => { throw new ConfigError(message); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function keys(value, allowed, where) {
@@ -21,23 +23,26 @@ export function parseConfig(text) {
   if (!Array.isArray(config.agents) || !config.agents.length) fail(copy.configAgents);
   const names = new Set();
   const agents = config.agents.map(agent => {
-    if (!object(agent) || typeof agent.name !== 'string' || agent.name.length < 1 || agent.name.length > 200 || !/^[^\p{C}\p{Zl}\p{Zp}]+$/u.test(agent.name)) fail(copy.configName);
-    keys(agent, ['name', 'files'], `agent "${agent.name}"`);
-    if (names.has(agent.name)) fail(copy.configDuplicateName(agent.name));
-    names.add(agent.name);
-    if (!Array.isArray(agent.files) || agent.files.length < 1 || agent.files.length > 5) fail(copy.configFileCount(agent.name, agent.files?.length ?? 0));
+    // The CLI and server trim names, so the Action checks uniqueness on the same trimmed name.
+    const name = typeof agent?.name === 'string' && /^[^\p{C}\p{Zl}\p{Zp}]+$/u.test(agent.name) ? agent.name.trim() : '';
+    if (!object(agent) || name.length < 1 || name.length > 200) fail(copy.configName);
+    keys(agent, ['name', 'files'], `agent "${name}"`);
+    if (names.has(name)) fail(copy.configDuplicateName(name));
+    names.add(name);
+    if (!Array.isArray(agent.files) || agent.files.length < 1 || agent.files.length > 5) fail(copy.configFileCount(name, agent.files?.length ?? 0));
     const paths = new Set();
     const files = agent.files.map(file => {
       const value = file?.path;
-      if (!object(file) || typeof value !== 'string' || !value || value.startsWith('/') || /^[a-z]:/i.test(value) || /[\\\p{C}\p{Zl}\p{Zp}]/u.test(value) || value.split('/').includes('..') || path.posix.normalize(value) === '.') fail(copy.configPath(value, agent.name));
-      keys(file, ['path', 'role'], `agent "${agent.name}"`);
+      if (!object(file) || typeof value !== 'string' || !value || value.startsWith('/') || /^[a-z]:/i.test(value) || /[\\\p{C}\p{Zl}\p{Zp}]/u.test(value) || value.split('/').includes('..') || path.posix.normalize(value) === '.') fail(copy.configPath(value, name));
+      keys(file, ['path', 'role'], `agent "${name}"`);
       const normalized = path.posix.normalize(value);
-      if (!['prompt', 'tools', 'model-calling code', 'config', 'other'].includes(file.role)) fail(copy.configRole(value, agent.name, file.role));
-      if (paths.has(normalized)) fail(copy.configDuplicatePath(agent.name, normalized));
+      if (normalized.length > MAX_PATH_LENGTH) fail(copy.configPathLength(name));
+      if (!['prompt', 'tools', 'model-calling code', 'config', 'other'].includes(file.role)) fail(copy.configRole(value, name, file.role));
+      if (paths.has(normalized)) fail(copy.configDuplicatePath(name, normalized));
       paths.add(normalized);
       return { path: normalized, role: file.role };
     });
-    return { name: agent.name, files };
+    return { name, files };
   });
   return { agents };
 }

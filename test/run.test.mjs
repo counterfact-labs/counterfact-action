@@ -12,7 +12,7 @@ test('skip spends nothing and reads nothing',async()=>assert.equal(await run({ta
 test('fork request comments and notices without config or CLI',async()=>{const s=await setup();s.deps.target.skip='fork';s.deps.env.GITHUB_WORKSPACE='/absent';assert.equal(await run(s.deps),0);assert.equal(s.calls.length,0);assert.match(s.gh.comments[0].body,/forks yet/);assert.equal(s.annotations[0].kind,'notice');});
 test('invalid counterfact.yml fails with fix message and no spend',async()=>{const s=await setup({config:'version: 2'});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/version: 1/);});
 test('no changed agent files posts a comment without requiring a token',async()=>{const s=await setup({token:'',github:{pullFiles:['README.md']}});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,0);assert.match(s.gh.comments[0].body,/does not change the agent files/);assert.ok(s.annotations.some(a=>a.message==='No agent files changed'));});
-test('only changed agents run, from temp, with baseline and no max-dollars',async()=>{const s=await setup({agents:2});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);const args=JSON.parse((await readFile(s.deps.env.FAKE_CLI_ARGV_LOG,'utf8')).trim());assert.equal(args.cwd,s.deps.tempDir);assert.deepEqual(args.args.slice(-3),['--json','--baseline','main']);assert.ok(!args.args.includes('--max-dollars'));const proposal=JSON.parse(await readFile(args.args[3],'utf8'));assert.equal(proposal.agentName,'A');assert.equal(args.args[1],s.workspace);});
+test('only changed agents run, from temp, with baseline and no max-dollars',async()=>{const s=await setup({agents:2});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);const args=JSON.parse((await readFile(s.deps.env.CF_FAKE_CLI_ARGV_LOG,'utf8')).trim());assert.equal(args.cwd,s.deps.tempDir);assert.deepEqual(args.args.slice(-3),['--json','--baseline','main']);assert.ok(!args.args.includes('--max-dollars'));const proposal=JSON.parse(await readFile(args.args[3],'utf8'));assert.equal(proposal.agentName,'A');assert.equal(args.args[1],s.workspace);});
 test('deleted agent file fails before any CLI call',async()=>{const s=await setup({config:JSON.stringify({version:1,agents:[{name:'A',files:[{path:'deleted.md',role:'prompt'}]}]}),github:{pullFiles:['deleted.md']}});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/deleted.md.*does not exist/);});
 test('empty token fails after change detection',async()=>{const s=await setup({token:''});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/token input is empty/);});
 test('new findings post one comment and succeed',async()=>{const s=await setup();assert.equal(await run(s.deps),0);assert.equal(s.gh.comments.length,1);assert.match(s.gh.comments[0].body,/Approval is missing/);});
@@ -23,14 +23,14 @@ test('missing origin fails with the CLI message',async()=>{const s=await setup({
 for(const [compare,stale] of [[{files:['README.md'],complete:true},false],[{files:['skills/counterfact/SKILL.md'],complete:true},true],[{files:[],complete:false},true]])test(`stale baseline ${JSON.stringify(compare)}`,async()=>{const s=await setup({github:{compare}});assert.equal(await run(s.deps),0);assert.equal(s.gh.comments[0].body.includes('changed after that commit'),stale);});
 test('null baseline commit skips compare API',async()=>{const s=await setup({fixtures:['pr-baseline-commit-null']});assert.equal(await run(s.deps),0);assert.equal(s.gh.calls.filter(c=>c.method==='compareFiles').length,0);});
 for(const [status,exit,kind] of [[403,1,'error'],[500,0,'warning']])test(`comment error ${status}`,async()=>{const s=await setup();s.gh.createIssueComment=async()=>{throw new GitHubError(status,'denied');};assert.equal(await run(s.deps),exit);assert.equal(s.annotations.at(-1).kind,kind);assert.match(s.annotations.at(-1).message,status===403?/pull-requests: write/:/could not post its comment/);});
-test('daily records every agent and creates one issue',async()=>{const s=await setup({mode:'daily',agents:2,fixtures:['daily-recorded','daily-recorded-clean'],failOnNew:'true'});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,2);const log=(await readFile(s.deps.env.FAKE_CLI_ARGV_LOG,'utf8')).trim().split('\n').map(JSON.parse);assert.ok(log.every(l=>l.args.at(-2)==='--record-baseline'&&l.args.at(-1)==='main'));assert.equal(s.gh.issues.length,1);assert.equal(parseSections(s.gh.issues[0].body).size,2);assert.deepEqual(s.annotations,[{kind:'notice',message:'Counterfact recorded a check of A on main.'},{kind:'notice',message:'Counterfact recorded a check of B on main.'}]);});
+test('daily records every agent and creates one issue',async()=>{const s=await setup({mode:'daily',agents:2,fixtures:['daily-recorded','daily-recorded-clean'],failOnNew:'true'});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,2);const log=(await readFile(s.deps.env.CF_FAKE_CLI_ARGV_LOG,'utf8')).trim().split('\n').map(JSON.parse);assert.ok(log.every(l=>l.args.at(-2)==='--record-baseline'&&l.args.at(-1)==='main'));assert.equal(s.gh.issues.length,1);assert.equal(parseSections(s.gh.issues[0].body).size,2);assert.deepEqual(s.annotations,[{kind:'notice',message:'Counterfact recorded a check of A on main.'},{kind:'notice',message:'Counterfact recorded a check of B on main.'}]);});
 test('unchanged daily leaves the issue alone',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-unchanged'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(s.gh.issues[0].body,old.body);assert.equal(s.gh.calls.filter(c=>c.method==='updateIssue').length,0);assert.deepEqual(s.annotations,[{kind:'notice',message:'A has not changed since its last recorded check, so no run was used.'},{kind:'notice',message:'B has not changed since its last recorded check, so no run was used.'}]);});
 test('one changed daily agent updates only its section',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-unchanged','daily-recorded-clean'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(parseSections(s.gh.issues[0].body).get('A'),parseSections(old.body).get('A'));assert.match(parseSections(s.gh.issues[0].body).get('B'),/No problems found/);});
 test('daily refusal keeps previous section and status line',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-recorded-clean','daily-run-limit'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(parseSections(s.gh.issues[0].body).get('B'),parseSections(old.body).get('B'));assert.match(s.gh.issues[0].body,/used today's Counterfact run/);});
 test('superseded daily notices and keeps previous sections',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-superseded'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(s.gh.issues[0].body,old.body);assert.equal(s.annotations[0].message,'A later check of A on main was already recorded, so this check was saved without replacing it.');});
 test('issue 403 fails with permission fix',async()=>{const s=await setup({mode:'daily',fixtures:['daily-recorded']});s.gh.createIssue=async()=>{throw new GitHubError(403,'denied');};assert.equal(await run(s.deps),1);assert.match(s.annotations.at(-1).message,/issues: write/);});
 test('unexpected exception warns and succeeds',async()=>{const s=await setup();s.gh.listPullFiles=async()=>{throw new TypeError('broken');};assert.equal(await run(s.deps),0);assert.deepEqual(s.annotations,[{kind:'warning',message:'The Counterfact Action stopped unexpectedly, so nothing was checked: broken'}]);});
-test('token is redacted from annotations and rendered text',async()=>{for(const mode of ['pull_request','daily']){const s=await setup({mode,fixtures:[mode==='daily'?'daily-recorded':'pr-new-and-fixed']});const p=join(s.deps.tempDir,'token-fixture.json');const f=JSON.parse(await readFile(s.deps.env.FAKE_CLI_FIXTURES,'utf8'));f.stdout.findings[0].title='contains '+s.deps.env.CF_ACTION_TOKEN;await writeFile(p,JSON.stringify(f));s.deps.env.FAKE_CLI_FIXTURES=p;assert.equal(await run(s.deps),0);assert.doesNotMatch(JSON.stringify([s.annotations,s.gh.comments,s.gh.issues]),/cf_secret_action/);assert.doesNotMatch((s.gh.comments[0]?.body??s.gh.issues[0]?.body??'').replaceAll('\\','').replaceAll('\u2060',''),/cf_secret_action/,'the visible Markdown must not contain the token');}});
+test('token is redacted from annotations and rendered text',async()=>{for(const mode of ['pull_request','daily']){const s=await setup({mode,fixtures:[mode==='daily'?'daily-recorded':'pr-new-and-fixed']});const p=join(s.deps.tempDir,'token-fixture.json');const f=JSON.parse(await readFile(s.deps.env.CF_FAKE_CLI_FIXTURES,'utf8'));f.stdout.findings[0].title='contains '+s.deps.env.CF_ACTION_TOKEN;await writeFile(p,JSON.stringify(f));s.deps.env.CF_FAKE_CLI_FIXTURES=p;assert.equal(await run(s.deps),0);assert.doesNotMatch(JSON.stringify([s.annotations,s.gh.comments,s.gh.issues]),/cf_secret_action/);assert.doesNotMatch((s.gh.comments[0]?.body??s.gh.issues[0]?.body??'').replaceAll('\\','').replaceAll('\u2060',''),/cf_secret_action/,'the visible Markdown must not contain the token');}});
 for (const mode of ['daily', 'pull_request']) test(`${mode}: exhausted time limit warns for each unchecked agent and succeeds`,async()=>{
  const s=await setup({mode,agents:2,fixtures:['service-unavailable'],github:{pullFiles:['skills/counterfact/SKILL.md','b.md']}});let clock=Date.parse('2026-12-18T20:00:00Z');s.deps.now=()=>clock;
  s.deps.cli.spawn=(...args)=>{s.calls.push(args);clock+=26*60_000;return spawn(...args);};
@@ -51,7 +51,7 @@ test('a CLI stopped by the remaining overall time reports the 25-minute warning'
     realSetTimeout(callback, milliseconds === 10_000 ? 1 : milliseconds, ...args));
   s.deps.cli.spawn = (...args) => {
     if (s.calls.length === 0) clock += 25 * 60_000 - 50;
-    else { clock += 50; args[2].env.FAKE_CLI_HANG = '1'; }
+    else { clock += 50; args[2].env.CF_FAKE_CLI_HANG = '1'; }
     s.calls.push(args);
     return spawn(...args);
   };
@@ -63,4 +63,49 @@ test('a CLI stopped by the remaining overall time reports the 25-minute warning'
     { kind: 'warning', message: "Counterfact reached this check's 25-minute time limit, so B was not checked." },
   ]);
   assert.equal(s.gh.issues.length, 1);
+});
+
+test('the CLI process receives the Counterfact token and no GitHub token', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded'] });
+  Object.assign(s.deps.env, { CF_ACTION_GITHUB_TOKEN: 'ghs_action_fixture', GITHUB_TOKEN: 'ghs_env_fixture', GH_TOKEN: 'ghs_gh_fixture' });
+  assert.equal(await run(s.deps), 0);
+  const logged = JSON.parse((await readFile(s.deps.env.CF_FAKE_CLI_ARGV_LOG, 'utf8')).trim());
+  assert.equal(logged.hasToken, true);
+  for (const name of ['CF_ACTION_GITHUB_TOKEN', 'CF_ACTION_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN']) assert.ok(!logged.envKeys.includes(name), name);
+});
+
+test('a CLI that cannot be installed fails the job loudly before any analysis', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded'] });
+  const resolves = [];
+  s.deps.cli.resolve = [process.execPath, '-e', 'process.exit(1)'];
+  const spawnAnalysis = s.deps.cli.spawn;
+  s.deps.cli.spawn = (...args) => { if (args[1].includes('process.exit(1)')) resolves.push(args); return spawnAnalysis(...args); };
+  assert.equal(await run(s.deps), 1);
+  assert.equal(resolves.length, 3);
+  assert.equal(s.calls.length, 3);
+  assert.deepEqual(s.sleeps, [15000, 30000]);
+  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.0 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.' }]);
+  assert.equal(s.gh.issues.length, 0);
+});
+
+test('a CLI that installs runs the analysis', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded'] });
+  s.deps.cli.resolve = [process.execPath, '-e', ''];
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 2);
+  assert.equal(s.gh.issues.length, 1);
+});
+
+test('a slower daily run that started first cannot replace a later run in the issue', async () => {
+  const later = await setup({ mode: 'daily', fixtures: ['daily-recorded-clean'] });
+  assert.equal(await run(later.deps), 0);
+  const shown = later.gh.issues[0].body;
+  const earlier = await setup({ mode: 'daily', fixtures: ['daily-recorded'], github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', body: shown }] } });
+  earlier.deps.now = () => Date.parse('2026-12-18T19:59:00Z');
+  assert.equal(await run(earlier.deps), 0);
+  assert.equal(earlier.gh.issues[0].body, shown);
+  const next = await setup({ mode: 'daily', fixtures: ['daily-unchanged'], github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', body: shown }] } });
+  assert.equal(await run(next.deps), 0);
+  assert.equal(next.gh.issues[0].body, shown);
+  assert.match(parseSections(shown).get('A'), /No problems found/);
 });

@@ -5,12 +5,22 @@ import { copy, pacificDate } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { loadConfig, assertFilesExist, ConfigError } from './config.mjs';
 import { changedAgents } from './changes.mjs';
-import { writeProposal, cliArgs, runCli, classify } from './cli.mjs';
+import { writeProposal, cliArgs, runCli, classify, cliEnvironment, CLI_VERSION } from './cli.mjs';
 import { withRetry } from './retry.mjs';
 import { renderComment, renderForkComment, renderNotChangedComment, codeText } from './render.mjs';
 import { upsertComment } from './comment.mjs';
 import { findIssue, renderIssue, upsertIssue } from './issue.mjs';
 import { annotate as productionAnnotate } from './annotate.mjs';
+
+// Installing the pinned CLI is checked once, so a version npm cannot provide fails the job instead of reading as an outage.
+async function resolveCli(cli, env) {
+  for (const delay of [15_000, 30_000, null]) {
+    const raw = await runCli({ command: cli.resolve, spawn: cli.spawn, args: [], env, cwd: cli.tempDir, timeoutMs: 300_000 });
+    if (raw.exitCode === 0 && !raw.timedOut) return true;
+    if (delay !== null) await cli.sleep(delay);
+  }
+  return false;
+}
 
 export async function run(deps) {
   const { target } = deps;
@@ -40,30 +50,33 @@ export async function run(deps) {
     const payload = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
     const branch = daily ? target.branch : payload.repository.default_branch;
     const mode = daily ? { recordBaseline: branch } : { baseline: branch };
+    const childEnv = cliEnvironment(env);
+    if (cli.resolve && !await resolveCli({ ...cli, tempDir, sleep }, childEnv)) { annotate('error', copy.cliUnavailable(CLI_VERSION)); return 1; }
     const reports = [];
-    let refused;
+    let refused, refusedAt = null;
     for (const [index, agent] of selected.entries()) {
       const timeLimit = { kind: 'service', message: copy.runTimeLimit(agent.name), retryable: false };
-      let outcome = refused;
+      let outcome = refused, startedAt = refusedAt;
       if (!outcome) {
         const proposalPath = await writeProposal(agent, index, tempDir);
         outcome = await withRetry(async () => {
           const remaining = deadline - now();
           if (remaining <= 0) return timeLimit;
-          const raw = await runCli({ command: cli.command, spawn: cli.spawn, args: cliArgs({ workspace: env.GITHUB_WORKSPACE, proposalPath, mode }), env: { ...env, COUNTERFACT_TOKEN: env.CF_ACTION_TOKEN }, cwd: tempDir, timeoutMs: Math.min(900_000, remaining) });
+          startedAt = new Date(now()).toISOString();
+          const raw = await runCli({ command: cli.command, spawn: cli.spawn, args: cliArgs({ workspace: env.GITHUB_WORKSPACE, proposalPath, mode }), env: childEnv, cwd: tempDir, timeoutMs: Math.min(900_000, remaining) });
           if (raw.timedOut && remaining < 900_000) return timeLimit;
           const classified = classify(raw);
           return classified.kind === 'service' && now() >= deadline ? timeLimit : classified;
         }, { now, sleep: milliseconds => sleep(Math.min(milliseconds, Math.max(0, deadline - now()))) });
       }
-      if (outcome.kind === 'out_of_runs') { refused = outcome; annotate('warning', copy.outOfRunsWarning(agent.name, outcome.message)); }
+      if (outcome.kind === 'out_of_runs') { refused = outcome; refusedAt = startedAt; annotate('warning', copy.outOfRunsWarning(agent.name, outcome.message)); }
       if (outcome.kind === 'service') annotate('warning', outcome === timeLimit ? outcome.message : copy.unavailableWarning(agent.name, outcome.message));
       if (outcome.kind === 'input') annotate('error', copy.cliInputError(agent.name, outcome.message));
       if (daily && outcome.kind === 'ok') {
         const notice = { recorded: copy.baselineRecorded, superseded: copy.baselineSuperseded, unchanged: (_branch, name) => copy.baselineUnchanged(name) }[outcome.result.comparison];
         if (notice) annotate('notice', notice(branch, agent.name));
       }
-      reports.push({ name: agent.name, outcome, sha: daily ? target.sha : target.headSha, staleBaseline: null });
+      reports.push({ name: agent.name, outcome, startedAt, sha: daily ? target.sha : target.headSha, staleBaseline: null });
     }
     const inputFailed = reports.some(r => r.outcome.kind === 'input');
     if (daily) {

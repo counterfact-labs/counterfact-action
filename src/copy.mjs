@@ -80,6 +80,8 @@ export const copy = Object.freeze({
   configRole: (path, name, role) => `File ${path} of agent "${name}" has the role "${role}". Use prompt, tools, model-calling code, config, or other.`,
   // Approved (Spec sentences retain their approved wording).
   configPath: (path, name) => `File path "${path}" of agent "${name}" must be relative to the repository root and must not contain .. segments.`,
+  // Approved December 19: a path the CLI would refuse for its length.
+  configPathLength: (name) => `A file path of agent "${name}" in counterfact.yml is longer than 512 characters. Shorten the path or move the file.`,
   // Approved (Spec sentences retain their approved wording).
   configDuplicatePath: (name, path) => `Agent "${name}" lists ${path} more than once.`,
   // Approved (Spec sentences retain their approved wording).
@@ -98,6 +100,8 @@ export const copy = Object.freeze({
   unavailableWarning: (agentName, cliMessage) => `Counterfact was unavailable, so ${agentName} was not checked: ${cliMessage}`,
   // Approved (Spec sentences retain their approved wording).
   outOfRunsWarning: (agentName, cliMessage) => `Counterfact did not check ${agentName}: ${cliMessage}`,
+  // Approved December 19: error when npm cannot provide the pinned CLI.
+  cliUnavailable: (version) => `The Counterfact CLI ${version} could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.`,
   // Approved (Spec sentences retain their approved wording).
   unexpected: (message) => `The Counterfact Action stopped unexpectedly, so nothing was checked: ${message}`,
   // Approved (Spec sentences retain their approved wording).

@@ -2,7 +2,28 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn as childSpawn } from 'node:child_process';
 import { copy } from './copy.mjs';
-export const CLI_PACKAGE = '@counterfact-labs/cli@^0.4.0'; // Publication replaces this placeholder.
+// One exact version per Action release, so a new CLI publication reaches no repository until the Action is released.
+export const CLI_VERSION = '0.4.0';
+export const CLI_PACKAGE = `@counterfact-labs/cli@${CLI_VERSION}`;
+// What npm, git, and the CLI need on a runner. Everything else, including every GitHub token, stays out.
+const RUNNER_NAMES = new Set([
+  'PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'TEMP', 'TMP',
+  'RUNNER_TEMP', 'RUNNER_TOOL_CACHE', 'RUNNER_OS', 'RUNNER_ARCH', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+  'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NPM_CONFIG_REGISTRY', 'npm_config_registry', 'NPM_CONFIG_CACHE', 'npm_config_cache',
+  'SystemRoot', 'ComSpec', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE',
+]);
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PRIVATE|API_KEY|CREDENTIAL/i;
+/** The CLI child gets runner basics, Counterfact settings, and the Counterfact token, never the GitHub token. */
+export function cliEnvironment(env) {
+  const child = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || SECRET_NAME.test(name) || name.startsWith('CF_ACTION_')) continue;
+    if (RUNNER_NAMES.has(name) || name.startsWith('CF_') || name.startsWith('COUNTERFACT_')) child[name] = value;
+  }
+  if (env.CF_ACTION_TOKEN !== undefined) child.COUNTERFACT_TOKEN = env.CF_ACTION_TOKEN;
+  return child;
+}
 export const SCHEMA_VERSION = 1;
 export function cliArgs({ workspace, proposalPath, mode }) {
   return ['analyze', workspace, '--proposal', proposalPath, '--json', ...('baseline' in mode ? ['--baseline', mode.baseline] : ['--record-baseline', mode.recordBaseline])];
@@ -24,7 +45,7 @@ export function runCli({ command, args, env, cwd, timeoutMs = 900_000, killGrace
     };
     let child;
     try {
-      child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...process.env, ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'inherit'], shell: false, detached: process.platform !== 'win32' });
+      child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'inherit'], shell: false, detached: process.platform !== 'win32' });
     } catch { finish(null); return; }
     child.stdout.on('data', chunk => { stdout += chunk.toString(); });
     child.once('error', () => finish(null));
