@@ -42,12 +42,23 @@ permissions:
   issues: write
   pull-requests: write
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      allowed: ${{ steps.request.outputs.allowed }}
+      kind: ${{ steps.request.outputs.kind }}
+      pull-request: ${{ steps.request.outputs.pull-request }}
+    steps:
+      - id: request
+        uses: counterfact-labs/counterfact-action@v1
+        with:
+          mode: gate
   check:
-    # Only comments starting with /counterfact on pull requests start the job.
-    if: github.event_name != 'issue_comment' || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/counterfact'))
+    needs: gate
+    if: needs.gate.outputs.allowed == 'true'
     concurrency:
-      group: counterfact-${{ github.event.issue.number || inputs.pull-request || 'daily' }}
-      cancel-in-progress: ${{ github.event_name == 'issue_comment' || inputs.pull-request != '' }}
+      group: counterfact-${{ needs.gate.outputs.kind }}-${{ needs.gate.outputs.pull-request || github.run_id }}
+      cancel-in-progress: ${{ needs.gate.outputs.kind == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -58,7 +69,7 @@ jobs:
 
 Commit the configuration and workflow to the default branch. Run the workflow once by hand, leaving the pull request number empty, to record the first baseline and create the issue.
 
-Give the Action its own job, with no checkout step. It sets up Node 22, accepts or rejects the request, and checks out the accepted target commit itself. Do not use `pull_request_target`.
+Keep both jobs, with no checkout step. The gate job accepts or rejects the request before the check job enters its concurrency group. Gate mode needs no Counterfact token, checks out no files, and spends no run. The check job sets up Node 22, checks the request again, and checks out the accepted target commit itself. Do not use `pull_request_target`.
 
 ## Daily checks
 
@@ -70,9 +81,9 @@ The issue keeps the latest recorded findings for each agent, in configuration or
 
 Someone with admin, maintain, or write access can comment `/counterfact` on a pull request. Put the command on the first line. Additional lines can follow. Alternatively, run the workflow by hand with a pull request number. Requests from people without write access are ignored with no reply.
 
-Only agents with changed files are checked. Draft pull requests can be checked. Closed pull requests and forks are skipped; forks get a comment explaining the limitation. A newer request on the same pull request cancels a queued or running request. A push alone does not start another check.
+Only agents with changed files are checked. Draft pull requests can be checked. Closed pull requests and forks are skipped; forks get a comment explaining the limitation. A newer accepted request on the same pull request cancels a queued or running check. A push alone does not start another check.
 
-The job’s concurrency rule runs before the permission gate. Comments that start with `/counterfact`, including rejected requests, can cancel an active check. Permission-safe cancellation is pending a workflow design decision.
+Requests from people without write access, bot comments, and rejected commands cannot cancel an accepted check. Daily checks use a separate concurrency group for each workflow run and never cancel another check. Fork replies are posted by the gate job without entering check concurrency.
 
 The comment names the checked commit and compares its findings with the default branch's recorded baseline. Without a baseline, it lists every finding. If the default branch changed the agent's files after the recorded baseline, the comment explains the older comparison. Finding titles, paths, and explanations stay in GitHub; the Action does not render console result links.
 
@@ -80,8 +91,15 @@ The comment names the checked commit and compares its findings with the default 
 
 | Input | Required | Default | Meaning |
 |---|---|---|---|
-| `token` | Yes | | A Counterfact CI token, stored as a repository secret. |
+| `token` | For check mode | | A Counterfact CI token, stored as a repository secret. |
+| `mode` | No | `check` | Use `gate` to accept or reject the request without checking out files or running an analysis. Use `check` to run the check. |
 | `fail-on-new` | No | `false` | Fail a requested pull request check when the pull request adds findings. |
+
+| Output | Meaning |
+|---|---|
+| `allowed` | Whether the request is allowed to run a check, as `true` or `false`. |
+| `kind` | The request kind, `daily`, `pull_request`, `skip`, or `invalid`. |
+| `pull-request` | The accepted pull request number, or an empty string. |
 
 The workflow token comes from `github.token`. The workflow needs `contents: read`, `issues: write`, and `pull-requests: write`.
 

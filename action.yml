@@ -5,11 +5,24 @@ author: Counterfact Labs
 branding: { icon: check-circle, color: blue }
 inputs:
   token:
-    description: A Counterfact CI token, stored as a repository secret.
-    required: true
+    description: A Counterfact CI token, stored as a repository secret. Required for check mode.
+    required: false
+  mode:
+    description: Use gate to accept or reject the request without checking out files or running an analysis. Use check to run the check.
+    default: "check"
   fail-on-new:
     description: Fail a requested pull request check when the pull request adds findings.
     default: "false"
+outputs:
+  allowed:
+    description: Whether the request is allowed to run a check, as true or false.
+    value: ${{ steps.gate.outputs.allowed }}
+  kind:
+    description: The request kind, daily, pull_request, skip, or invalid.
+    value: ${{ steps.gate.outputs.kind }}
+  pull-request:
+    description: The accepted pull request number, or an empty string.
+    value: ${{ steps.gate.outputs.pull-request }}
 runs:
   using: composite
   steps:
@@ -22,6 +35,7 @@ runs:
     - id: gate
       shell: bash
       env:
+        CF_ACTION_MODE: ${{ inputs.mode }}
         CF_ACTION_GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/src/gate.mjs"
     - if: steps.gate.outputs.checkout == 'true'
@@ -29,7 +43,8 @@ runs:
       with:
         ref: ${{ steps.gate.outputs.ref }}
         persist-credentials: false
-    - shell: bash
+    - if: inputs.mode != 'gate'
+      shell: bash
       env:
         CF_ACTION_TARGET: ${{ steps.gate.outputs.target }}
         CF_ACTION_TOKEN: ${{ inputs.token }}

@@ -7,6 +7,8 @@ export const pacificResetTime = iso => new Intl.DateTimeFormat('en-US', {
 }).format(new Date(iso));
 
 export const copy = Object.freeze({
+  // Proposed: diagnostic for an invalid Action mode.
+  modeInvalid: 'The mode input must be check or gate.',
   // Proposed: bounded run diagnostic, reserving time to report before job timeout.
   runTimeLimit: "Counterfact reached this check's time limit.",
   // Proposed: diagnostic when a bounded GitHub lookup cannot establish uniqueness.
