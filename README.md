@@ -2,9 +2,7 @@
 
 Check an agent's prompt, tools, and configuration once a day and on request in pull requests.
 
-Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. A requested pull request check reports new and fixed findings in one comment, with explanations in collapsed sections. Findings have no severity labels, and the only external link is the plan link when the workspace has no runs left.
-
-This repository is prepared for publication. The CLI range in `src/cli.mjs` is a placeholder until the CI CLI is released. The workflow below uses the planned `v1` release.
+Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding uses the same title as the Counterfact console, without a severity label. The only external link is the link to the plan page, shown when the account has no runs left.
 
 ## Setup
 
@@ -19,9 +17,9 @@ agents:
         role: prompt
 ```
 
-Give each agent a different name. Each agent can list 1 to 5 files, relative to the repository root, with the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`. Names identify baselines, so renaming an agent starts a separate baseline. Paths identify files, with no glob patterns.
+Give each agent a different name. Each agent can list 1 to 5 files, relative to the repository root, with the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Each path names one file, and glob patterns are not supported.
 
-Create a CI token in the Counterfact console and save it as the repository secret `COUNTERFACT_TOKEN`.
+On the Account page of the Counterfact console, select **Create a CI token**, and save the token as the repository secret `COUNTERFACT_TOKEN`.
 
 Add `.github/workflows/counterfact.yml`:
 
@@ -29,7 +27,7 @@ Add `.github/workflows/counterfact.yml`:
 name: Counterfact
 on:
   schedule:
-    - cron: "23 14 * * *"   # once a day, 6:23 AM Pacific standard time
+    - cron: "23 14 * * *"   # once a day at 14:23 UTC (6:23 AM Pacific in winter, 7:23 AM in summer)
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -68,33 +66,33 @@ jobs:
           token: ${{ secrets.COUNTERFACT_TOKEN }}
 ```
 
-Commit the configuration and workflow to the default branch. Run the workflow once by hand, leaving the pull request number empty, to record the first baseline and create the issue.
+Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent and create the issue. Each agent's first check uses one run.
 
-Keep both jobs, with no checkout step. The gate job accepts or rejects the request before the check job enters its concurrency group. Gate mode needs no Counterfact token, checks out no files, and spends no run. The check job sets up Node 22, checks the request again, and checks out the accepted target commit itself. Do not use `pull_request_target`.
+Keep both jobs, and do not add a checkout step. The gate job accepts or rejects the request before the check job enters its concurrency group. Gate mode needs no Counterfact token, checks out no files, and uses no run. The check job sets up Node 22, checks the request again, and checks out the accepted commit itself. Do not use `pull_request_target`.
 
 ## Daily checks
 
-The workflow runs at 14:23 UTC. It asks Counterfact to record every configured agent on the default branch. The server checks whether each agent's files changed since its last recorded check; unchanged agents spend no run. An analysis uses one run from the workspace's subscription. If one agent exhausts the available runs, later agents wait for another check.
+The workflow starts at 14:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. Each analysis uses one run from the account's plan. When the account has no runs left, the remaining agents wait for a later daily check.
 
-The issue keeps the latest recorded findings for each agent, in configuration order. Outages and run limits retain the previous findings with a status line. A closed issue keeps being updated and stays closed. A deleted issue is recreated on the next daily run. Removing an agent removes its section.
+The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or the account has no runs left, the issue keeps the previous findings and adds a line that says why. Counterfact keeps updating a closed issue without reopening it, and if the issue is deleted, Counterfact creates a new one on the next daily check. Removing an agent from `counterfact.yml` removes its section.
 
 ## Requested pull request checks
 
-Someone with admin, maintain, or write access can comment `/counterfact` on a pull request. Put the command on the first line. Additional lines can follow. Alternatively, run the workflow by hand with a pull request number. Requests from people without write access are ignored with no reply.
+To request a check, someone with admin, maintain, or write access comments `/counterfact` on the pull request, with the command alone on the first line; other lines can follow. Someone with that access can also start the workflow by hand with the pull request number. Counterfact ignores requests from people without write access and does not reply to them.
 
-Only agents with changed files are checked. Draft pull requests can be checked. Closed pull requests and forks are skipped; forks get a comment explaining the limitation. A newer accepted request on the same pull request cancels a queued or running check. A push alone does not start another check.
+Counterfact checks only the agents whose files the pull request changes, and it checks draft pull requests too. It skips closed pull requests and pull requests from forks, and on a fork's pull request it posts a comment saying that forks are not checked yet. A newer accepted request on the same pull request cancels a queued or running check. Pushing new commits does not start another check.
 
-Requests from people without write access, bot comments, and rejected commands cannot cancel an accepted check. Daily checks use a separate concurrency group for each workflow run and never cancel another check. Fork replies are posted by the gate job without entering check concurrency.
+Requests from people without write access, comments from bots, and rejected commands cannot cancel an accepted check. Each daily check has its own concurrency group, so it never cancels another check. The gate job posts the fork reply without entering the check job's concurrency group.
 
-The comment names the checked commit and compares its findings with the default branch's recorded baseline. Without a baseline, it lists every finding. If the default branch changed the agent's files after the recorded baseline, the comment explains the older comparison. Finding titles, paths, and explanations stay in GitHub; the Action does not render console result links.
+The comment names the checked commit and compares its findings with the default branch's recorded check. When the default branch has no recorded check, the comment lists every finding. When the default branch changed the agent's files after its recorded check, the comment says that the comparison uses the older check. The comment includes finding titles, paths, and explanations, and it does not link to results in the console.
 
 ## Inputs and outcomes
 
 | Input | Required | Default | Meaning |
 |---|---|---|---|
-| `token` | For check mode | | A Counterfact CI token, stored as a repository secret. |
-| `mode` | No | `check` | Use `gate` to accept or reject the request without checking out files or running an analysis. Use `check` to run the check. |
-| `fail-on-new` | No | `false` | Fail a requested pull request check when the pull request adds findings. |
+| `token` | For check mode | | A Counterfact CI token stored as a repository secret, required in check mode. |
+| `mode` | No | `check` | Use `gate` to accept or reject the request without checking out files or starting an analysis. Use `check` to start the check. |
+| `fail-on-new` | No | `false` | Fail the job when a requested pull request check reports new findings. |
 
 | Output | Meaning |
 |---|---|
@@ -102,14 +100,16 @@ The comment names the checked commit and compares its findings with the default 
 | `kind` | The request kind, `daily`, `pull_request`, `skip`, or `invalid`. |
 | `pull-request` | The accepted pull request number, or an empty string. |
 
-The workflow token comes from `github.token`. The workflow needs `contents: read`, `issues: write`, and `pull-requests: write`.
+The Action uses the workflow's own token, `github.token`, which needs `contents: read`, `issues: write`, and `pull-requests: write`.
 
-A missing or invalid configuration, missing or rejected token, invalid pull request number, CLI input error, or missing permission to write the comment or issue fails the run with a fix message. With `fail-on-new: 'true'`, new findings from a comparison also fail the requested workflow run. This does not create a required status check on the pull request commit. Daily checks do not use `fail-on-new`, and first checks without a baseline do not count all findings as new.
+The check job fails, with an error that says how to fix the problem, when `counterfact.yml` is missing or invalid, the token is missing or rejected, the pull request number is invalid, the CLI reports an input error, or the workflow cannot write the comment or issue. With `fail-on-new: 'true'`, the check job also fails when a requested pull request check reports new findings. The `fail-on-new` setting does not create a required status check on the pull request commit. Daily checks ignore `fail-on-new`, and when the default branch has no recorded check, no finding counts as new.
 
-Service failures retry with backoff for up to five minutes per agent, then warn and succeed. A CLI process has a 15-minute timeout. The agent loop has a 25-minute budget, with time reserved for posting results before the documented 30-minute job timeout. Agents that do not fit wait for another check. Out-of-runs refusals are not retried; they warn and succeed, with the server's reset time and plan link when available. Unexpected Action errors warn and succeed. Counterfact outages do not fail a pull request check.
+When Counterfact is unavailable, the Action retries each agent for up to 5 minutes, then reports a warning and lets the job succeed, so a Counterfact outage never fails a pull request check. Each agent's check stops after 15 minutes. The Action starts no new agent after 25 minutes, which leaves time to post results before the job's 30-minute timeout, and the remaining agents wait for the next check.
+
+When the account has no runs left, the Action does not retry. It reports a warning with the date and time runs are available again and a link to the plan page, and the job succeeds. Unexpected errors in the Action also report a warning and let the job succeed.
 
 ## Development
 
-Use Node 22 or later. Run `npm ci`, `npm test`, `npm run typecheck`, and `npm run lint`. Tests use contract fixtures, child processes, and a local GitHub API server. They do not run a paid analysis. Proposed text is listed in [the wording document](docs/action-strings.md) for Arya's approval.
+Use Node 22 or later, and run `npm ci`, `npm test`, `npm run typecheck`, and `npm run lint`. The tests use contract fixtures, child processes, and a local GitHub API server, and they start no real analysis, so they use no run.
 
-MIT license. Marketplace name: Counterfact, with Counterfact Agent Check as the fallback if that name is unavailable.
+Counterfact is released under the MIT license.

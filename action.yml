@@ -1,17 +1,17 @@
 name: Counterfact
-# Proposed wording; see docs/action-strings.md.
+# Approved wording; see docs/action-strings.md.
 description: Check an agent's prompt, tools, and configuration once a day and on request in pull requests.
 author: Counterfact Labs
 branding: { icon: check-circle, color: blue }
 inputs:
   token:
-    description: A Counterfact CI token, stored as a repository secret. Required for check mode.
+    description: A Counterfact CI token stored as a repository secret, required in check mode.
     required: false
   mode:
-    description: Use gate to accept or reject the request without checking out files or running an analysis. Use check to run the check.
+    description: Use gate to accept or reject the request without checking out files or starting an analysis. Use check to start the check.
     default: "check"
   fail-on-new:
-    description: Fail a requested pull request check when the pull request adds findings.
+    description: Fail the job when a requested pull request check reports new findings.
     default: "false"
 outputs:
   allowed:

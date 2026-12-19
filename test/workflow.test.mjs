@@ -6,9 +6,9 @@ import YAML from 'yaml';
 import { runGate } from './helpers/gate.mjs';
 import { createFakeGitHub } from './helpers/fake-github.mjs';
 
-function workflow() {
-  const readme = readFileSync('README.md', 'utf8');
-  return YAML.parse([...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map(m => m[1]).find(text => text.startsWith('name: Counterfact')));
+function workflow(source = 'README.md') {
+  const readme = readFileSync(source, 'utf8');
+  return YAML.parse([...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map(m => m[1]).find(text => text.startsWith('name: Counterfact\non:')));
 }
 function evaluate(expression, context) {
   return runInNewContext(expression.replace(/^\$\{\{\s*|\s*\}\}$/g, '').replaceAll('.pull-request', "['pull-request']"), context);
@@ -108,4 +108,9 @@ test('every comment that mentions the command, and every other event, starts the
   }
   assert.equal(gateStarts('schedule', undefined), true);
   assert.equal(gateStarts('workflow_dispatch', undefined), true);
+});
+
+
+test('the approved workflow snapshot matches the README workflow', () => {
+  assert.deepEqual(workflow('docs/action-strings.md'), workflow());
 });

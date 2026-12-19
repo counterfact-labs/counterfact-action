@@ -17,3 +17,17 @@ test('gate mode exposes decision outputs and never runs the analysis entry point
   const main = action.runs.steps.find(step => step.run?.includes('/src/main.mjs'));
   assert.equal(main.if, "inputs.mode != 'gate'");
 });
+
+test('Action input descriptions use the approved wording and match the README table', () => {
+  const action = YAML.parse(readFileSync('action.yml', 'utf8'));
+  const readmeLines = readFileSync('README.md', 'utf8').split('\n');
+  for (const [id, expected] of Object.entries({
+    token: 'A Counterfact CI token stored as a repository secret, required in check mode.',
+    mode: 'Use gate to accept or reject the request without checking out files or starting an analysis. Use check to start the check.',
+    'fail-on-new': 'Fail the job when a requested pull request check reports new findings.',
+  })) {
+    assert.equal(action.inputs[id].description, expected);
+    const row = readmeLines.find(line => line.startsWith('| `' + id + '` |'));
+    assert.equal(row.split('|')[4].replaceAll('`', '').trim(), expected);
+  }
+});
