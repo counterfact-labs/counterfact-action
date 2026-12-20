@@ -7,6 +7,6 @@ export function createFakeGitHub({pull={number:7,open:true,draft:false,headSha:'
  method('updateIssueComment',(id,body)=>{const c=state.comments.find(c=>c.id===id);if(!c)throw Error('Comment not found');c.body=body;return c;});
  method('listBotIssues',()=>structuredClone(state.issues));
  method('createIssue',(title,body)=>{const i={number:Math.max(0,...state.issues.map(i=>i.number))+1,title,body,userType:'Bot',state:'open'};state.issues.push(i);return i;});
- method('updateIssue',(number,body)=>{const i=state.issues.find(i=>i.number===number);if(!i)throw Error('Issue not found');i.body=body;return i;});
+ method('updateIssue',(number,body,issueState)=>{const i=state.issues.find(i=>i.number===number);if(!i)throw Error('Issue not found');i.body=body;if(issueState)i.state=issueState;return i;});
  return state;
 }

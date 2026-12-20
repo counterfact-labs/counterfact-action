@@ -50,3 +50,18 @@ export async function upsertIssue(github, body) {
   if (issue) { await github.updateIssue(issue.number, body); return 'updated'; }
   await github.createIssue(copy.issueTitle, body); return 'created';
 }
+// A check with no findings stays quiet: it opens no issue, and it closes the open one after showing that the findings are gone.
+// New findings reopen only an issue this action closed; an issue a maintainer closed stays closed and is updated in place.
+const CLOSED_CLEAN = '\n<!-- counterfact-action:closed-clean -->';
+export async function publishIssue(github, { previous, body, clean }) {
+  if (clean) {
+    if (previous?.state !== 'open') return 'quiet';
+    await github.updateIssue(previous.number, (body ?? previous.body) + CLOSED_CLEAN, 'closed'); return 'closed';
+  }
+  if (previous?.state === 'closed' && previous.body.endsWith(CLOSED_CLEAN)) {
+    await github.updateIssue(previous.number, body ?? previous.body.slice(0, -CLOSED_CLEAN.length), 'open'); return 'reopened';
+  }
+  if (body === null) return 'unchanged';
+  if (previous) { await github.updateIssue(previous.number, body); return 'updated'; }
+  await github.createIssue(copy.issueTitle, body); return 'created';
+}

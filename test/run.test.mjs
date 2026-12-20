@@ -97,8 +97,11 @@ test('a CLI that installs runs the analysis', async () => {
 });
 
 test('a slower daily run that started first cannot replace a later run in the issue', async () => {
-  const later = await setup({ mode: 'daily', fixtures: ['daily-recorded-clean'] });
+  const open = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'open',
+    body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded')] }) };
+  const later = await setup({ mode: 'daily', fixtures: ['daily-recorded-clean'], github: { issues: [open] } });
   assert.equal(await run(later.deps), 0);
+  assert.equal(later.gh.issues[0].state, 'closed');
   const shown = later.gh.issues[0].body;
   const earlier = await setup({ mode: 'daily', fixtures: ['daily-recorded'], github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', body: shown }] } });
   earlier.deps.now = () => Date.parse('2026-12-18T19:59:00Z');
@@ -108,4 +111,42 @@ test('a slower daily run that started first cannot replace a later run in the is
   assert.equal(await run(next.deps), 0);
   assert.equal(next.gh.issues[0].body, shown);
   assert.match(parseSections(shown).get('A'), /No problems found/);
+});
+
+test('a clean daily check with no open issue stays quiet', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded-clean'] });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues.length, 0);
+  assert.ok(!s.gh.calls.some(c => c.method === 'createIssue' || c.method === 'updateIssue'));
+});
+
+test('a clean daily check updates the open issue to show no findings and closes it', async () => {
+  const old = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'open',
+    body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded')] }) };
+  assert.ok(old.body.includes('**Findings**'));
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded-clean'], github: { issues: [old] } });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues.length, 1);
+  assert.equal(s.gh.issues[0].state, 'closed');
+  assert.ok(!s.gh.issues[0].body.includes('**Findings**'));
+  assert.ok(s.gh.issues[0].body.includes("No problems found in the agent's files."));
+});
+
+test('a daily check with findings reopens an issue the action closed', async () => {
+  const old = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed',
+    body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] }) + '\n<!-- counterfact-action:closed-clean -->' };
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded'], github: { issues: [old] } });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues.length, 1);
+  assert.equal(s.gh.issues[0].state, 'open');
+  assert.ok(s.gh.issues[0].body.includes('**Findings**'));
+});
+
+test('a daily check with findings updates an issue a maintainer closed without reopening it', async () => {
+  const old = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed',
+    body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] }) };
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded'], github: { issues: [old] } });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues[0].state, 'closed');
+  assert.ok(s.gh.issues[0].body.includes('**Findings**'));
 });

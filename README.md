@@ -2,7 +2,7 @@
 
 Check an agent's prompt, tools, and configuration once a day and on request in pull requests.
 
-Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding uses the same title as the Counterfact console, without a severity label. The only external link is the link to the plan page, shown when the account has no runs left.
+Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**, opened only when there are findings. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding uses the same title as the Counterfact console, without a severity label. The only external link is the link to the plan page, shown when the account has no runs left.
 
 ## Setup
 
@@ -66,7 +66,7 @@ jobs:
           token: ${{ secrets.COUNTERFACT_TOKEN }}
 ```
 
-Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent and create the issue. Each agent's first check uses one run.
+Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent. If the check finds problems, it opens the issue. Each agent's first check uses one run.
 
 Keep both jobs, and do not add a checkout step. The gate job accepts or rejects the request before the check job enters its concurrency group. Gate mode needs no Counterfact token, checks out no files, and uses no run. The check job sets up Node 22, checks the request again, and checks out the accepted commit itself. Do not use `pull_request_target`.
 
@@ -74,7 +74,7 @@ Keep both jobs, and do not add a checkout step. The gate job accepts or rejects 
 
 The workflow starts at 14:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. Each analysis uses one run from the account's plan. When the account has no runs left, the remaining agents wait for a later daily check.
 
-The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or the account has no runs left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. Counterfact keeps updating a closed issue without reopening it, and if the issue is deleted, Counterfact creates a new one on the next daily check. Removing an agent from `counterfact.yml` removes its section.
+The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or the account has no runs left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, and if the issue is deleted, Counterfact creates a new one on the next daily check that finds problems. Removing an agent from `counterfact.yml` removes its section.
 
 ## Requested pull request checks
 
