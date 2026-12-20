@@ -34,7 +34,8 @@ test('token is redacted from annotations and rendered text',async()=>{for(const 
 for (const mode of ['daily', 'pull_request']) test(`${mode}: exhausted time limit warns for each unchecked agent and succeeds`,async()=>{
  const s=await setup({mode,agents:2,fixtures:['service-unavailable'],github:{pullFiles:['skills/counterfact/SKILL.md','b.md']}});let clock=Date.parse('2026-12-18T20:00:00Z');s.deps.now=()=>clock;
  s.deps.cli.spawn=(...args)=>{s.calls.push(args);clock+=26*60_000;return spawn(...args);};
- assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);assert.deepEqual(s.annotations,[{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so A was not checked."},{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so B was not checked."}]);assert.equal(mode==='daily'?s.gh.issues.length:s.gh.comments.length,1);
+ assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);assert.deepEqual(s.annotations,[{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so A was not checked."},{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so B was not checked."}]);// A daily check with no findings opens no issue; the warnings above still show on the run.
+ assert.equal(mode==='daily'?s.gh.issues.length:s.gh.comments.length,mode==='daily'?0:1);
 });
 test('retry backoff does not cross the overall analysis deadline',async()=>{
  const config=JSON.stringify({version:1,agents:['A','B','C'].map(name=>({name,files:[{path:'b.md',role:'prompt'}]}))});
@@ -150,3 +151,19 @@ test('a daily check with findings updates an issue a maintainer closed without r
   assert.equal(s.gh.issues[0].state, 'closed');
   assert.ok(s.gh.issues[0].body.includes('**Findings**'));
 });
+
+for (const fixture of ['daily-run-limit', 'service-unavailable']) {
+  test(`${fixture} with no issue opens none`, async () => {
+    const s = await setup({ mode: 'daily', fixtures: [fixture] });
+    await run(s.deps);
+    assert.equal(s.gh.issues.length, 0);
+  });
+  test(`${fixture} leaves an issue the action closed closed`, async () => {
+    const old = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed',
+      body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] }) + '\n<!-- counterfact-action:closed-clean -->' };
+    const s = await setup({ mode: 'daily', fixtures: [fixture], github: { issues: [old] } });
+    await run(s.deps);
+    assert.equal(s.gh.issues[0].state, 'closed');
+    assert.ok(!s.gh.calls.some(c => c.method === 'createIssue' || c.method === 'updateIssue'));
+  });
+}

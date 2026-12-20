@@ -54,9 +54,13 @@ export async function upsertIssue(github, body) {
 // New findings reopen only an issue this action closed; an issue a maintainer closed stays closed and is updated in place.
 const CLOSED_CLEAN = '\n<!-- counterfact-action:closed-clean -->';
 export async function publishIssue(github, { previous, body, clean }) {
-  if (clean) {
+  const shown = body ?? previous?.body ?? '';
+  // Only findings open or reopen an issue. An outage or an empty plan never does; it may still update an issue that is already open.
+  if (!shown.includes(copy.findingsHeading)) {
     if (previous?.state !== 'open') return 'quiet';
-    await github.updateIssue(previous.number, (body ?? previous.body) + CLOSED_CLEAN, 'closed'); return 'closed';
+    if (clean) { await github.updateIssue(previous.number, shown + CLOSED_CLEAN, 'closed'); return 'closed'; }
+    if (body === null) return 'unchanged';
+    await github.updateIssue(previous.number, body); return 'updated';
   }
   if (previous?.state === 'closed' && previous.body.endsWith(CLOSED_CLEAN)) {
     await github.updateIssue(previous.number, body ?? previous.body.slice(0, -CLOSED_CLEAN.length), 'open'); return 'reopened';

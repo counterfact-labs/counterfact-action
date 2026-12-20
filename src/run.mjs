@@ -83,7 +83,7 @@ export async function run(deps) {
       try {
         const previous = await findIssue(github);
         const body = renderIssue({ previousBody: previous?.body ?? null, branch: redact(branch), date: pacificDate(new Date(now()).toISOString()), agents: redactTree(reports) });
-        const clean = reports.every(r => r.outcome.kind === 'ok') && !(body ?? previous?.body ?? '').includes(copy.findingsHeading);
+        const clean = reports.every(r => r.outcome.kind === 'ok');
         await publishIssue(github, { previous, body: body === null ? null : redact(body), clean });
       } catch (error) {
         if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
