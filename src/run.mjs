@@ -9,7 +9,7 @@ import { writeProposal, cliArgs, runCli, classify, cliEnvironment, CLI_VERSION }
 import { withRetry } from './retry.mjs';
 import { renderComment, renderForkComment, renderNotChangedComment, codeText } from './render.mjs';
 import { upsertComment } from './comment.mjs';
-import { findIssue, renderIssue, upsertIssue } from './issue.mjs';
+import { findIssue, publishIssue, renderIssue } from './issue.mjs';
 import { annotate as productionAnnotate } from './annotate.mjs';
 
 // Installing the pinned CLI is checked once, so a version npm cannot provide fails the job instead of reading as an outage.
@@ -83,7 +83,8 @@ export async function run(deps) {
       try {
         const previous = await findIssue(github);
         const body = renderIssue({ previousBody: previous?.body ?? null, branch: redact(branch), date: pacificDate(new Date(now()).toISOString()), agents: redactTree(reports) });
-        if (body !== null) await upsertIssue(github, redact(body));
+        const clean = reports.every(r => r.outcome.kind === 'ok');
+        await publishIssue(github, { previous, body: body === null ? null : redact(body), clean });
       } catch (error) {
         if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
         annotate('warning', copy.issueFailed(branch, error.message));

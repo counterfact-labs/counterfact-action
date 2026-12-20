@@ -54,9 +54,9 @@ export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, f
     createIssueComment: (number, body) => write(`/issues/${number}/comments`, 'POST', { body }),
     updateIssueComment: (id, body) => write(`/issues/comments/${id}`, 'PATCH', { body }),
     async listBotIssues() {
-      return (await pages(`${base}/issues?creator=github-actions%5Bbot%5D&state=all&sort=created&direction=asc&per_page=100`, 10)).filter(i => !i.pull_request).map(i => ({ number: i.number, title: i.title, body: i.body ?? '', userType: i.user.type }));
+      return (await pages(`${base}/issues?creator=github-actions%5Bbot%5D&state=all&sort=created&direction=asc&per_page=100`, 10)).filter(i => !i.pull_request).map(i => ({ number: i.number, title: i.title, body: i.body ?? '', userType: i.user.type, state: i.state }));
     },
     createIssue: (title, body) => write('/issues', 'POST', { title, body }),
-    updateIssue: (number, body) => write(`/issues/${number}`, 'PATCH', { body }),
+    updateIssue: (number, body, state) => write(`/issues/${number}`, 'PATCH', state ? { body, state } : { body }),
   };
 }
