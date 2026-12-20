@@ -55,6 +55,6 @@ test('runCli passes only the given environment, not the Action process environme
 });
 
 test('the Action pins one exact CLI version', () => {
-  assert.equal(CLI_VERSION, '0.4.0');
-  assert.equal(CLI_PACKAGE, '@counterfact-labs/cli@0.4.0');
+  assert.equal(CLI_VERSION, '0.4.1');
+  assert.equal(CLI_PACKAGE, '@counterfact-labs/cli@0.4.1');
 });
