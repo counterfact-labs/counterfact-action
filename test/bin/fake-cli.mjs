@@ -8,7 +8,7 @@ if (process.env.CF_FAKE_CLI_HANG === '1') {
   const files=env.CF_FAKE_CLI_FIXTURES.split(',');
   const fixture=JSON.parse(await readFile(files[Math.min(count,files.length-1)],'utf8'));
   await writeFile(env.CF_FAKE_CLI_COUNTER,String(count+1));
-  if(env.CF_FAKE_CLI_ARGV_LOG)await appendFile(env.CF_FAKE_CLI_ARGV_LOG,JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),ci:env.CI,hasToken:!!env.COUNTERFACT_TOKEN,envKeys:Object.keys(env).sort()})+'\n');
+  if(env.CF_FAKE_CLI_ARGV_LOG)await appendFile(env.CF_FAKE_CLI_ARGV_LOG,JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),ci:env.CI,hasToken:!!env.COUNTERFACT_TOKEN,...(env.CF_FAKE_CLI_ECHO_AUTH==="1"?{token:env.COUNTERFACT_TOKEN}:{}),envKeys:Object.keys(env).sort()})+'\n');
   process.stdout.write((typeof fixture.stdout==='string'?fixture.stdout:JSON.stringify(fixture.stdout))+'\n');
   process.exitCode=fixture.exitCode;
 }

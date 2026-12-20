@@ -33,7 +33,7 @@ test('README uses a gate job before check concurrency with one Action step per j
   assert.deepEqual(Object.keys(wf.on).sort(), ['issue_comment', 'schedule', 'workflow_dispatch']);
   assert.equal(wf.on.schedule[0].cron, '23 14 * * *');
   assert.deepEqual(wf.on.issue_comment.types, ['created']);
-  assert.deepEqual(wf.permissions, { contents: 'read', issues: 'write', 'pull-requests': 'write' });
+  assert.deepEqual(wf.permissions, { contents: 'read', issues: 'write', 'pull-requests': 'write', 'id-token': 'write' });
   assert.equal(wf.concurrency, undefined);
   assert.deepEqual(Object.keys(wf.jobs).sort(), ['check', 'gate']);
   const { gate, check } = wf.jobs;
@@ -50,7 +50,7 @@ test('README uses a gate job before check concurrency with one Action step per j
   assert.equal(check.if, "needs.gate.outputs.allowed == 'true'");
   assert.equal(check.steps.length, 1);
   assert.equal(check.steps[0].uses, 'counterfact-labs/counterfact-action@v1');
-  assert.equal(check.steps[0].with.token, '${{ secrets.COUNTERFACT_TOKEN }}');
+  assert.equal(check.steps[0].with, undefined, 'the check signs in with its GitHub identity token, so no secret is passed');
 });
 
 for (const [label, options] of [

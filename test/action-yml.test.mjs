@@ -22,7 +22,7 @@ test('Action input descriptions use the approved wording and match the README ta
   const action = YAML.parse(readFileSync('action.yml', 'utf8'));
   const readmeLines = readFileSync('README.md', 'utf8').split('\n');
   for (const [id, expected] of Object.entries({
-    token: 'A Counterfact CI token stored as a repository secret, required in check mode.',
+    token: "A Counterfact CI token stored as a repository secret. Leave it empty to sign in with the workflow's GitHub identity token.",
     mode: 'Use gate to accept or reject the request without checking out files or starting an analysis. Use check to start the check.',
     'fail-on-new': 'Fail the job when a requested pull request check reports new findings.',
   })) {

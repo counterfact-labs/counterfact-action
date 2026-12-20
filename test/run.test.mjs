@@ -14,7 +14,7 @@ test('invalid counterfact.yml fails with fix message and no spend',async()=>{con
 test('no changed agent files posts a comment without requiring a token',async()=>{const s=await setup({token:'',github:{pullFiles:['README.md']}});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,0);assert.match(s.gh.comments[0].body,/does not change the agent files/);assert.ok(s.annotations.some(a=>a.message==='No agent files changed'));});
 test('only changed agents run, from temp, with baseline and no max-dollars',async()=>{const s=await setup({agents:2});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);const args=JSON.parse((await readFile(s.deps.env.CF_FAKE_CLI_ARGV_LOG,'utf8')).trim());assert.equal(args.cwd,s.deps.tempDir);assert.deepEqual(args.args.slice(-3),['--json','--baseline','main']);assert.ok(!args.args.includes('--max-dollars'));const proposal=JSON.parse(await readFile(args.args[3],'utf8'));assert.equal(proposal.agentName,'A');assert.equal(args.args[1],s.workspace);});
 test('deleted agent file fails before any CLI call',async()=>{const s=await setup({config:JSON.stringify({version:1,agents:[{name:'A',files:[{path:'deleted.md',role:'prompt'}]}]}),github:{pullFiles:['deleted.md']}});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/deleted.md.*does not exist/);});
-test('empty token fails after change detection',async()=>{const s=await setup({token:''});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/token input is empty/);});
+test('empty token without id-token permission fails after change detection',async()=>{const s=await setup({token:''});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/id-token: write/);});
 test('new findings post one comment and succeed',async()=>{const s=await setup();assert.equal(await run(s.deps),0);assert.equal(s.gh.comments.length,1);assert.match(s.gh.comments[0].body,/Approval is missing/);});
 for(const [fixture,expected] of [['pr-new-and-fixed',1],['pr-no-baseline',0],['pr-no-new',0]])test(`fail-on-new true for ${fixture}`,async()=>{const s=await setup({fixtures:[fixture],failOnNew:'true'});assert.equal(await run(s.deps),expected);assert.equal(s.gh.comments.length,1);if(expected)assert.match(s.annotations.at(-1).message,/adds 1 new Counterfact finding/);});
 test('service failures retry, warn, comment, and succeed',async()=>{const s=await setup({fixtures:['service-unreachable']});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,5);assert.deepEqual(s.sleeps,[15000,30000,60000,120000]);assert.ok(s.annotations.some(a=>a.kind==='warning'&&a.message.startsWith('Counterfact was unavailable, so A was not checked: ')));assert.match(s.gh.comments[0].body,/Counterfact was unavailable; this pull request was not checked\./);});
@@ -167,3 +167,67 @@ for (const fixture of ['daily-run-limit', 'service-unavailable']) {
     assert.ok(!s.gh.calls.some(c => c.method === 'createIssue' || c.method === 'updateIssue'));
   });
 }
+
+const oidcCredential = 'cfc1.' + 'b'.repeat(43);
+function oidcSetup(options, exchange) {
+  return setup({ token: '', ...options }).then(s => {
+    const masked = [], summary = [];
+    Object.assign(s.deps.env, { CF_FAKE_CLI_ECHO_AUTH: '1', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://pipelines.example.test/idtoken', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'request-bearer', GITHUB_STEP_SUMMARY: join(s.deps.tempDir, 'summary.md') });
+    s.deps.mask = value => masked.push(value);
+    s.deps.appendFile = async (_path, text) => { summary.push(text); };
+    s.deps.fetch = async url => url.startsWith('https://pipelines.example.test/') ? Response.json({ value: 'jwt' }) : Response.json(exchange);
+    return { ...s, masked, summary };
+  });
+}
+
+test('without a secret or id-token permission the job fails and names the line to add', async () => {
+  const s = await setup({ token: '' });
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'Counterfact could not sign in because the workflow cannot request a GitHub identity token. Add id-token: write under permissions in the workflow file.' }]);
+});
+
+test('a connected repository runs the CLI with the exchanged credential, masked and redacted', async () => {
+  const s = await oidcSetup({ mode: 'daily', fixtures: ['daily-recorded'] }, { status: 'connected', token: oidcCredential });
+  assert.equal(await run(s.deps), 0);
+  const logged = JSON.parse((await readFile(s.deps.env.CF_FAKE_CLI_ARGV_LOG, 'utf8')).trim());
+  assert.equal(logged.token, oidcCredential);
+  for (const name of ['ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'ACTIONS_ID_TOKEN_REQUEST_URL']) assert.ok(!logged.envKeys.includes(name), name);
+  assert.deepEqual(s.masked, [oidcCredential]);
+  assert.equal(s.gh.issues.length, 1);
+});
+
+for (const mode of ['pull_request', 'daily']) test(`${mode}: an unconnected repository posts the connect link and runs nothing`, async () => {
+  const url = 'https://app.counterfactlabs.com/ci/connect?ref=abc.def';
+  const s = await oidcSetup({ mode, fixtures: [mode === 'daily' ? 'daily-recorded' : 'pr-new-and-fixed'] }, { status: 'not_connected', connectUrl: url });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 0);
+  const sentence = `[Connect this repository to a Counterfact account](${url}) to start checks.`;
+  assert.deepEqual(s.summary, [sentence + '\n']);
+  assert.deepEqual(s.annotations, [{ kind: 'notice', message: `Connect this repository to a Counterfact account to start checks: ${url}` }]);
+  const body = mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body;
+  assert.ok(body.includes(sentence));
+  if (mode === 'daily') assert.equal(s.gh.issues[0].title, 'Counterfact: agent check');
+});
+
+test('an unconnected daily run leaves a closed issue closed and updates an open one once', async () => {
+  const url = 'https://app.counterfactlabs.com/ci/connect?ref=abc.def';
+  const closed = { ...(await oldIssue()), state: 'closed' };
+  let s = await oidcSetup({ mode: 'daily', github: { issues: [closed] } }, { status: 'not_connected', connectUrl: url });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues[0].body, closed.body);
+  const open = { ...(await oldIssue()), state: 'open' };
+  s = await oidcSetup({ mode: 'daily', github: { issues: [open] } }, { status: 'not_connected', connectUrl: url });
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.issues[0].body, /Connect this repository/);
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.calls.filter(c => c.method === 'updateIssue').length, 1);
+});
+
+test('a failed sign-in warns and succeeds without running', async () => {
+  const s = await oidcSetup({}, { error: 'nope' });
+  s.deps.fetch = async url => url.startsWith('https://pipelines.example.test/') ? Response.json({ value: 'jwt' }) : Response.json({ error: 'The GitHub Actions token was not accepted.' }, { status: 401 });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual(s.annotations, [{ kind: 'warning', message: 'Counterfact could not sign in, so nothing was checked: The GitHub Actions token was not accepted.' }]);
+});

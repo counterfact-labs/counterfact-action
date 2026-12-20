@@ -1,4 +1,4 @@
-import { readFile as fsReadFile } from 'node:fs/promises';
+import { readFile as fsReadFile, appendFile as fsAppendFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { copy, pacificDate } from './copy.mjs';
@@ -7,9 +7,10 @@ import { loadConfig, assertFilesExist, ConfigError } from './config.mjs';
 import { changedAgents } from './changes.mjs';
 import { writeProposal, cliArgs, runCli, classify, cliEnvironment, CLI_VERSION } from './cli.mjs';
 import { withRetry } from './retry.mjs';
-import { renderComment, renderForkComment, renderNotChangedComment, codeText } from './render.mjs';
+import { renderComment, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
 import { upsertComment } from './comment.mjs';
-import { findIssue, publishIssue, renderIssue } from './issue.mjs';
+import { findIssue, publishIssue, publishConnectIssue, renderIssue } from './issue.mjs';
+import { resolveCredential, OidcPermissionError } from './oidc.mjs';
 import { annotate as productionAnnotate } from './annotate.mjs';
 
 // Installing the pinned CLI is checked once, so a version npm cannot provide fails the job instead of reading as an outage.
@@ -28,6 +29,8 @@ export async function run(deps) {
   const { env = process.env, github, cli, tempDir, now = Date.now, sleep = delay, readFile = fsReadFile, exists = existsSync } = deps;
   const deadline = now() + 25 * 60_000;
   const tokens = [env.CF_ACTION_TOKEN, env.CF_ACTION_GITHUB_TOKEN].filter(Boolean);
+  const mask = deps.mask ?? (value => process.stdout.write(`::add-mask::${value}\n`));
+  const summary = async text => { if (env.GITHUB_STEP_SUMMARY) try { await (deps.appendFile ?? fsAppendFile)(env.GITHUB_STEP_SUMMARY, `${redact(text)}\n`); } catch { /* A summary is a convenience; its loss must not hide the annotation. */ } };
   const redact = value => tokens.flatMap(token => [token, toInertText(token), codeText(token)]).reduce((text, token) => text.replaceAll(token, '[redacted]'), String(value));
   const redactTree = value => typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(redactTree) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redactTree(entry)])) : value;
   const annotate = (kind, text) => (deps.annotate ?? productionAnnotate)(kind, redact(text));
@@ -46,11 +49,29 @@ export async function run(deps) {
     const selected = daily ? agents : changedAgents(agents, await github.listPullFiles(target.number));
     if (!daily && !selected.length) { annotate('notice', copy.noAgentFiles); return await comment(renderNotChangedComment(target.headSha.slice(0, 7))); }
     assertFilesExist(selected, env.GITHUB_WORKSPACE, exists);
-    if (!env.CF_ACTION_TOKEN?.trim()) { annotate('error', copy.tokenEmpty); return 1; }
+    let credential;
+    try { credential = await resolveCredential(env, { fetch: deps.fetch }); }
+    catch (error) {
+      if (error instanceof OidcPermissionError) { annotate('error', copy.idTokenPermission); return 1; }
+      annotate('warning', copy.signInUnavailable(error.message)); return 0;
+    }
+    if (credential.status === 'not_connected') {
+      const url = credential.connectUrl;
+      annotate('notice', copy.notConnectedNotice(url));
+      await summary(copy.notConnected(url));
+      if (!daily) return await comment(renderNotConnectedComment(url));
+      try { await publishConnectIssue(github, url); }
+      catch (error) {
+        if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
+        annotate('warning', copy.issueFailed(target.branch, error.message));
+      }
+      return 0;
+    }
+    if (credential.source === 'oidc') { mask(credential.token); tokens.push(credential.token); }
     const payload = JSON.parse(await readFile(env.GITHUB_EVENT_PATH, 'utf8'));
     const branch = daily ? target.branch : payload.repository.default_branch;
     const mode = daily ? { recordBaseline: branch } : { baseline: branch };
-    const childEnv = cliEnvironment(env);
+    const childEnv = cliEnvironment(credential.source === 'oidc' ? { ...env, CF_ACTION_TOKEN: credential.token } : env);
     if (cli.resolve && !await resolveCli({ ...cli, tempDir, sleep }, childEnv)) { annotate('error', copy.cliUnavailable(CLI_VERSION)); return 1; }
     const reports = [];
     let refused, refusedAt = null;

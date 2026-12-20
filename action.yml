@@ -5,7 +5,7 @@ author: Counterfact Labs
 branding: { icon: check-circle, color: blue }
 inputs:
   token:
-    description: A Counterfact CI token stored as a repository secret, required in check mode.
+    description: A Counterfact CI token stored as a repository secret. Leave it empty to sign in with the workflow's GitHub identity token.
     required: false
   mode:
     description: Use gate to accept or reject the request without checking out files or starting an analysis. Use check to start the check.

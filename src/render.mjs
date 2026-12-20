@@ -82,3 +82,4 @@ export function renderComment({ shortSha, branch, agents }) {
 }
 export const renderNotChangedComment = shortSha => [MARKER, copy.title, copy.notChanged(codeText(shortSha))].join('\n\n');
 export const renderForkComment = () => [MARKER, copy.title, copy.fork].join('\n\n');
+export const renderNotConnectedComment = connectUrl => [MARKER, copy.title, copy.notConnected(connectUrl)].join('\n\n');

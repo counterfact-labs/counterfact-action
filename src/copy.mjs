@@ -86,8 +86,14 @@ export const copy = Object.freeze({
   configDuplicatePath: (name, path) => `Agent "${name}" lists ${path} more than once.`,
   // Approved (Spec sentences retain their approved wording).
   configFileMissing: (name, path) => `Agent "${name}" lists ${path}, but that file does not exist in this commit. Update counterfact.yml to match the agent's files.`,
-  // Approved (Spec sentences retain their approved wording).
-  tokenEmpty: "The token input is empty. Create a CI token in the Counterfact console and save it as the repository secret COUNTERFACT_TOKEN.",
+  // Proposed: without a saved secret, sign-in uses the workflow's GitHub identity token.
+  idTokenPermission: "Counterfact could not sign in because the workflow cannot request a GitHub identity token. Add id-token: write under permissions in the workflow file.",
+  // Proposed: the repository is not linked to an account yet (one sentence and the link).
+  notConnected: (connectUrl) => `[Connect this repository to a Counterfact account](${connectUrl}) to start checks.`,
+  // Proposed: the same sentence as an annotation, where Markdown links do not render.
+  notConnectedNotice: (connectUrl) => `Connect this repository to a Counterfact account to start checks: ${connectUrl}`,
+  // Proposed: the sign-in exchange failed for a reason other than permission.
+  signInUnavailable: (message) => `Counterfact could not sign in, so nothing was checked: ${message}`,
   // Approved (Spec sentences retain their approved wording).
   prNumberInvalid: "The pull-request input must be a pull request number, such as 42.",
   // Approved (Spec sentences retain their approved wording).
