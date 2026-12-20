@@ -19,7 +19,7 @@ agents:
 
 Give each agent a different name. Each agent can list 1 to 5 files, relative to the repository root, with the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Each path names one file, and glob patterns are not supported.
 
-On the Account page of the Counterfact console, select **Create a CI token**, and save the token as the repository secret `COUNTERFACT_TOKEN`.
+The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. Each repository is connected to one Counterfact account, and only an admin of the repository on GitHub can connect it.
 
 Add `.github/workflows/counterfact.yml`:
 
@@ -39,6 +39,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  id-token: write
 jobs:
   gate:
     if: github.event_name != 'issue_comment' || contains(github.event.comment.body, '/counterfact')
@@ -62,11 +63,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: counterfact-labs/counterfact-action@v1
-        with:
-          token: ${{ secrets.COUNTERFACT_TOKEN }}
 ```
 
-Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent. If the check finds problems, it opens the issue. Each agent's first check uses one run.
+Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty. The first run posts a link in the issue and in the job summary: open it, sign in to Counterfact, and connect the repository to your account. Then start the workflow by hand again to record the first check of each agent. If the check finds problems, it opens the issue. Each agent's first check uses one run.
+
+A repository that already saves a Counterfact CI token as the secret `COUNTERFACT_TOKEN` can keep passing it as the `token` input under `with:`, and the Action then uses the token instead.
 
 Keep both jobs, and do not add a checkout step. The gate job accepts or rejects the request before the check job enters its concurrency group. Gate mode needs no Counterfact token, checks out no files, and uses no run. The check job sets up Node 22, checks the request again, and checks out the accepted commit itself. Do not use `pull_request_target`.
 
@@ -90,7 +91,7 @@ The comment names the checked commit and compares its findings with the default 
 
 | Input | Required | Default | Meaning |
 |---|---|---|---|
-| `token` | For check mode | | A Counterfact CI token stored as a repository secret, required in check mode. |
+| `token` | No | | A Counterfact CI token stored as a repository secret. Leave it empty to sign in with the workflow's GitHub identity token. |
 | `mode` | No | `check` | Use `gate` to accept or reject the request without checking out files or starting an analysis. Use `check` to start the check. |
 | `fail-on-new` | No | `false` | Fail the job when a requested pull request check reports new findings. |
 

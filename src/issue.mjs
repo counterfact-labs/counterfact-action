@@ -69,3 +69,12 @@ export async function publishIssue(github, { previous, body, clean }) {
   if (previous) { await github.updateIssue(previous.number, body); return 'updated'; }
   await github.createIssue(copy.issueTitle, body); return 'created';
 }
+// A repository not yet linked to an account gets one sentence and the link. A closed issue stays closed.
+export async function publishConnectIssue(github, connectUrl) {
+  const previous = await findIssue(github);
+  const body = [copy.issueMarker, copy.notConnected(connectUrl)].join('\n\n');
+  if (!previous) { await github.createIssue(copy.issueTitle, body); return 'created'; }
+  if (previous.state === 'closed') return 'quiet';
+  if (previous.body === body) return 'unchanged';
+  await github.updateIssue(previous.number, body); return 'updated';
+}
