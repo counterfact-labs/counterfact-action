@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { spawn as childSpawn } from 'node:child_process';
 import { copy } from './copy.mjs';
 // One exact version per Action release, so a new CLI publication reaches no repository until the Action is released.
-export const CLI_VERSION = '0.4.1';
+export const CLI_VERSION = '0.4.2';
 export const CLI_PACKAGE = `@counterfact-labs/cli@${CLI_VERSION}`;
 // What npm, git, and the CLI need on a runner. Everything else, including every GitHub token, stays out.
 const RUNNER_NAMES = new Set([
