@@ -25,4 +25,4 @@ test('Pacific dates', () => {
   assert.equal(pacificDate('2026-12-19T03:00:00Z'), 'December 18, 2026');
   assert.equal(pacificResetTime('2027-01-01T08:00:00Z'), 'January 1 at 12:00 AM');
 });
-test('the plan link is the only link template', () => assert.equal(copy.planLink('https://console.example/plan'), ' The account owner can upgrade on the [plan page](https://console.example/plan).'));
+test('the plan link is the only link template', () => assert.equal(copy.planLink('https://console.example/plan'), ' To keep checking, [choose a plan](https://console.example/plan).'));

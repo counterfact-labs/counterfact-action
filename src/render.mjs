@@ -48,8 +48,18 @@ export function renderFindings(findings, budget = MAX_BODY_CHARS) {
   return fit(parts, budget);
 }
 export function renderNotChecked(outcome, prefix, legacy = false) {
-  let text = prefix + toInertText(legacy ? outcome.legacyMessage : outcome.message);
-  const url = legacy ? httpsUrl(outcome.planUrl) : null;
+  const url = httpsUrl(outcome.planUrl);
+  let message = legacy ? outcome.legacyMessage : outcome.message;
+  // Compare complete, normalized URLs so a different path or query stays intact.
+  if (url) message = message.replace(/https:\/\/\S+/gi, candidate => {
+    for (let end = candidate.length; end > 0; end--) {
+      if (httpsUrl(candidate.slice(0, end)) === url) return candidate.slice(end);
+      // Try without prose delimiters, preserving parentheses inside the URL.
+      if (!/[.,;!?:)\]}>"']/.test(candidate[end - 1])) break;
+    }
+    return candidate;
+  }).trim();
+  let text = prefix + toInertText(message);
   // Encode Markdown/HTML delimiters so a valid URL cannot inject another link.
   if (url) text += copy.planLink(url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
   return text;

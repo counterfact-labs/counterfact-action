@@ -19,7 +19,7 @@ agents:
 
 Give each agent a different name. Each agent can list 1 to 5 files, relative to the repository root, with the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Each path names one file, and glob patterns are not supported.
 
-The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day.
+The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day. The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.
 
 Add `.github/workflows/counterfact.yml`:
 
@@ -65,7 +65,7 @@ jobs:
       - uses: counterfact-labs/counterfact-action@v1
 ```
 
-Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent. When the Free runs are used up, the check posts a "Choose a plan" link; sign in there to move the repository to your own account and plan. If the check finds problems, it opens the issue. With the GitHub identity token, that first check uses one run.
+Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent. When the Free runs are used up, the check posts a "Choose a plan" link; sign in there to move the repository to your own account and plan. If the check instead posts a link to connect the repository to an account, open it and sign in, then start the workflow again. If the check finds problems, it opens the issue. With the GitHub identity token, that first check uses one run.
 
 A repository that already saves a Counterfact CI token as the secret `COUNTERFACT_TOKEN` can keep passing it as the `token` input under `with:`, and the Action then uses the token instead.
 
@@ -73,11 +73,11 @@ Keep both jobs, and do not add a checkout step. The gate job accepts or rejects 
 
 ## Daily checks
 
-The workflow starts at 14:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. When no runs are left, the remaining agents wait for a later daily check.
+The workflow starts at 14:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. A check where no agent changed uses no run. When no runs are left, the remaining agents wait for a later daily check.
 
-The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or the account has no runs left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below. If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period. Removing an agent from `counterfact.yml` removes its section.
+The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or no runs are left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below. If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period. Removing an agent from `counterfact.yml` removes its section.
 
-When the account uses all its runs for a month or billing period, Counterfact posts one notice in this issue with the server's explanation and the reset time in Pacific time, when the server supplies it. It opens or reopens the issue for the first refusal in each period, even without findings. Later refusals and outages in the same period keep the notice in place while allowing agent sections to update. A successful daily check clears the notice. Closing the issue silences allowance notices until the next period. If Counterfact opened or reopened the issue only for an allowance notice, the first new findings reopen it. A daily-limit refusal adds a notice to an open issue at most once per Pacific day and opens no issue. Hidden markers in the issue body remember reported periods without extra storage. Old daily markers are removed. If no reset time is available, notices use the Pacific month, or the Pacific day for a daily limit.
+When the runs for the month or billing period are used up, Counterfact posts one notice in this issue with the server's explanation and the reset time in Pacific time, when the server supplies it. It opens or reopens the issue for the first refusal in each period, even without findings. Later refusals and outages in the same period keep the notice in place while allowing agent sections to update. A successful daily check clears the notice. Closing the issue silences allowance notices until the next period. If Counterfact opened or reopened the issue only for an allowance notice, the first new findings reopen it. A daily-limit refusal adds a notice to an open issue at most once per Pacific day and opens no issue. Hidden markers in the issue body remember reported periods without extra storage. Old daily markers are removed. If no reset time is available, notices use the Pacific month, or the Pacific day for a daily limit.
 
 ## Requested pull request checks
 
@@ -89,7 +89,7 @@ Requests from people without write access, comments from bots, and rejected comm
 
 The comment names the checked commit and compares its findings with the default branch's recorded check. When the default branch has no recorded check, the comment lists every finding. When the default branch changed the agent's files after its recorded check, the comment says that the comparison uses the older check. The comment includes finding titles, paths, and explanations, and it does not link to results in the console.
 
-If a requested check is refused because the account has no runs left, Counterfact replies once per pull request per period with the reason and reset time. Fully refused requests in that period leave the reply alone, including after new commits. If some agents were checked, Counterfact updates the same reply with their results, names any refused agents, and keeps the allowance reason and reset sentence. Hidden markers in the comment body preserve that history when a later check updates the reply.
+If a requested check is refused because no runs are left, Counterfact replies once per pull request per period with the reason and reset time. Fully refused requests in that period leave the reply alone, including after new commits. If some agents were checked, Counterfact updates the same reply with their results, names any refused agents, and keeps the allowance reason and reset sentence. Hidden markers in the comment body preserve that history when a later check updates the reply.
 
 To restore the previous refusal behavior, set `CF_ACTION_RUNOUT_ONCE: 'false'` in the check job's `env`. Refusals then use the previous wording, update the existing reply on every request, and open or reopen daily issues only for findings. Remove the setting to enable once-per-period notices again. This setting is not passed to the CLI.
 
@@ -113,7 +113,7 @@ The check job fails, with an error that says how to fix the problem, when `count
 
 When Counterfact is unavailable, the Action retries each agent for up to 5 minutes, then reports a warning and lets the job succeed, so a Counterfact outage never fails a pull request check. Each agent's check stops after 15 minutes. The Action starts no new agent after 25 minutes, which leaves time to post results before the job's 30-minute timeout, and the remaining agents wait for the next check.
 
-When the account has no runs left, the Action does not retry. It reports the reason as a warning, including the reset sentence when supplied by the server, and the job succeeds. Unexpected errors in the Action also report a warning and let the job succeed.
+When no runs are left, the Action does not retry. It reports the reason as a warning, including the reset sentence when supplied by the server, and the job succeeds. Unexpected errors in the Action also report a warning and let the job succeed.
 
 ## Development
 

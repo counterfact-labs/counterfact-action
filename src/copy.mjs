@@ -30,8 +30,8 @@ export const copy = Object.freeze({
   legacyDailyLimit: "the account's daily Counterfact limit was reached.",
   // Approved (Spec sentences retain their approved wording).
   runsResume: (resetTime) => ` Runs are available again on ${resetTime} Pacific.`,
-  // Approved (Spec sentences retain their approved wording).
-  planLink: (planUrl) => ` The account owner can upgrade on the [plan page](${planUrl}).`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  planLink: (planUrl) => ` To keep checking, [choose a plan](${planUrl}).`,
   // Approved (Spec sentences retain their approved wording).
   marker: "<!-- counterfact-action -->",
   // Approved (Spec sentences retain their approved wording).
