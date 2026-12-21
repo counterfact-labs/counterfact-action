@@ -5,47 +5,80 @@ export const MARKER = copy.marker;
 export const MAX_BODY_CHARS = 60_000;
 export const codeText = text => String(text ?? '').replaceAll('`', "'").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replaceAll('@', '@\u2060');
 
-// Each finding is a unit. Remove explanations from the end, then finding lines.
+// Each finding is a unit. Remove explanations from the end, then whole blocks.
 // The omitted count counts affected findings once, even if both parts are removed.
-function fit(parts, limit) {
+function fit(parts, limit, findingsOnly = false) {
   const input = parts.join('\n\n');
+  if (input.length <= limit) return { text: input, omitted: 0 };
   const entries = [];
-  const re = /^- [^\n]*(?:\n\n<details><summary>Explanation<\/summary>[\s\S]*?<\/details>)?/gm;
+  // Publishing can pass a complete report as one part. Find every list, and
+  // preserve the headings, markers, and other prose between those lists.
+  const headings = new Set([copy.findingsHeading, copy.newHeading, copy.fixedHeading]);
+  const starts = findingsOnly ? [0] : [...input.matchAll(/^(\*\*[^*\n]+\*\*)\n\n?/gm)]
+    .filter(match => headings.has(match[1])).map(match => match.index + match[0].length);
   let offset = 0;
-  for (const m of input.matchAll(re)) {
-    const [line, ...rest] = m[0].split('\n\n<details>');
-    entries.push({ before: input.slice(offset, m.index), line, explanation: rest.length ? '\n\n<details>' + rest.join('\n\n<details>') : '', omitted: false });
-    offset = m.index + m[0].length;
-  }
+  const sections = starts.map(start => {
+    // Explanation text can contain blank lines. Accept the old summary too,
+    // since an unchanged issue section can still contain the previous layout.
+    // New titles contain only inert text and an optional priority label. Raw
+    // headings, HTML markers, and prose with code spans end a findings list.
+    const re = /(- [^\n]*|(?:\*\*(?:High|Medium|Low)\*\* · )?(?:\\[^\n]|[^\n\\`*<#])*(?:\\\n[^\n]*)*)(\n\n<details><summary>(?:Why|Explanation)<\/summary>[\s\S]*?<\/details>)?(?=\n\n|\n<!--|$)/gy;
+    const findings = [];
+    const before = input.slice(offset, start);
+    let end = start, match;
+    re.lastIndex = start;
+    while ((match = re.exec(input)) && match[0]) {
+      const entry = { block: match[1], explanation: match[2] ?? '', omitted: false, removed: false };
+      findings.push(entry); entries.push(entry);
+      end = re.lastIndex;
+      if (input.slice(end, end + 2) !== '\n\n') break;
+      re.lastIndex += 2;
+    }
+    offset = end;
+    return { before, findings };
+  });
   const tail = input.slice(offset);
   const omitted = () => entries.filter(e => e.omitted).length;
-  const build = () => entries.map(e => e.before + e.line + e.explanation).join('') + tail + (omitted() ? '\n\n' + copy.omittedExplanations(omitted()) : '');
+  const buildBody = () => sections.map(section => {
+    const blocks = section.findings.filter(e => !e.removed).map(e => e.block + e.explanation);
+    return blocks.length ? section.before + blocks.join('\n\n') : section.before.trimEnd();
+  }).join('') + tail;
+  const withNotice = body => body + (omitted() ? (body ? '\n\n' : '') + copy.omittedExplanations(omitted()) : '');
+  const build = () => withNotice(buildBody());
   let text = build();
   for (let i = entries.length - 1; text.length > limit && i >= 0; i--) {
     if (entries[i].explanation) { entries[i].explanation = ''; entries[i].omitted = true; text = build(); }
   }
   for (let i = entries.length - 1; text.length > limit && i >= 0; i--) {
-    entries[i].line = ''; entries[i].omitted = true; text = build();
+    entries[i].removed = true; entries[i].omitted = true; text = build();
   }
   // Extremely many agent sections can exceed the cap even without findings.
   // Remove complete trailing sections so the issue's hidden markers stay paired.
+  let body = buildBody();
   while (text.length > limit) {
-    const last = text.lastIndexOf('<!-- counterfact-agent:');
-    if (last >= 0) { text = text.slice(0, last).trimEnd(); continue; }
-    const split = text.lastIndexOf('\n\n');
-    if (split < 0) { text = text.slice(0, limit); break; }
-    text = text.slice(0, split);
+    const last = body.lastIndexOf('<!-- counterfact-agent:');
+    if (last >= 0) body = body.slice(0, last).trimEnd();
+    else {
+      const split = body.lastIndexOf('\n\n');
+      if (split < 0) { text = withNotice(body).slice(0, limit); break; }
+      body = body.slice(0, split);
+    }
+    text = withNotice(body);
   }
   return { text, omitted: omitted() };
 }
 export function fitToLimit(parts, limit = MAX_BODY_CHARS) { return fit(parts, limit).text; }
+const PRIORITIES = new Map([['critical', 0], ['high', 0], ['medium', 1], ['low', 2]]);
+const priorityOf = finding => PRIORITIES.get(finding.severity) ?? 3;
+const PRIORITY_LABELS = [copy.priorityHigh, copy.priorityMedium, copy.priorityLow];
 export function renderFindings(findings, budget = MAX_BODY_CHARS) {
-  const parts = findings.map(finding => {
-    const line = copy.findingLine(toInertText(finding.title).replaceAll('\n', ' '), finding.file == null ? null : codeText(finding.file), finding.line);
-    return line + (finding.explanation == null ? '' : `\n\n${copy.explanationSummary}\n\n${toInertText(finding.explanation)}\n\n</details>`);
+  const parts = [...findings].sort((a, b) => priorityOf(a) - priorityOf(b)).map(finding => {
+    const lines = [copy.findingLine(toInertText(finding.title).replaceAll('\n', ' '), PRIORITY_LABELS[priorityOf(finding)])];
+    if (finding.file != null) lines.push(copy.findingLocation(codeText(finding.file), finding.line));
+    if (typeof finding.ifLeft === 'string' && finding.ifLeft.length) lines.push(copy.findingIfLeft(toInertText(finding.ifLeft).replaceAll('\n', ' ')));
+    return lines.join('\\\n') + (finding.explanation == null ? '' : `\n\n${copy.explanationSummary}\n\n${toInertText(finding.explanation)}\n\n</details>`);
   });
-  // Findings need contiguous list lines before their optional details block.
-  return fit(parts, budget);
+  return fit(parts, budget, true);
 }
 export function renderNotChecked(outcome, prefix, legacy = false) {
   const url = httpsUrl(outcome.planUrl);
@@ -92,10 +125,10 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     if (outcome.kind !== 'ok') continue;
     const r = outcome.result;
     if (r.comparison === 'no_baseline') {
-      parts.push(copy.noBaseline(codeText(branch)), copy.findingsHeading + '\n' + renderFindings(r.findings, Infinity).text);
+      parts.push(copy.noBaseline(codeText(branch)), copy.findingsHeading + '\n\n' + renderFindings(r.findings, Infinity).text);
     } else if (r.comparison === 'compared') {
-      parts.push(r.newFindings.length ? copy.newHeading + '\n' + renderFindings(r.newFindings, Infinity).text : copy.noNew);
-      if (r.fixedFindings.length) parts.push(copy.fixedHeading + '\n' + renderFindings(r.fixedFindings, Infinity).text);
+      parts.push(r.newFindings.length ? copy.newHeading + '\n\n' + renderFindings(r.newFindings, Infinity).text : copy.noNew);
+      if (r.fixedFindings.length) parts.push(copy.fixedHeading + '\n\n' + renderFindings(r.fixedFindings, Infinity).text);
       if (agent.staleBaseline) parts.push(copy.staleBaseline(codeText(branch), codeText(agent.staleBaseline.commit.slice(0, 7))));
     }
   }

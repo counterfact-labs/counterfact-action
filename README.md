@@ -2,7 +2,7 @@
 
 Check an agent's prompt, tools, and configuration once a day and on request in pull requests.
 
-Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding uses the same title as the Counterfact console, without a severity label. Allowance notices use the server's explanation and reset sentence.
+Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding shows the Counterfact console's title and priority label (High, Medium, or Low). When available, it also says what happens if it is left. Allowance notices use the server's explanation and reset sentence.
 
 ## Setup
 

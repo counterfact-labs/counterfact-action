@@ -18,8 +18,8 @@ export const copy = Object.freeze({
 
   // Approved (Spec sentences retain their approved wording).
   agentHeading: (agentName) => `### ${agentName}`,
-  // Approved (Spec sentences retain their approved wording).
-  explanationSummary: "<details><summary>Explanation</summary>",
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  explanationSummary: "<details><summary>Why</summary>",
   // Approved (Spec sentences retain their approved wording).
   findingsHeading: "**Findings**",
   // Approved (Spec sentences retain their approved wording).
@@ -156,8 +156,18 @@ export const copy = Object.freeze({
   sectionStart: (encodedName) => `<!-- counterfact-agent:${encodedName} -->`,
   // Approved (Spec sentences retain their approved wording).
   sectionEnd: "<!-- /counterfact-agent -->",
-  // Approved
-  findingLine: (title, file = null, line = null) => `- ${title}${file ? ` (\`${file}\`${line != null ? `, line ${line}` : ''})` : ''}`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  priorityHigh: 'High',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  priorityMedium: 'Medium',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  priorityLow: 'Low',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  findingLine: (title, priority = null) => `${priority == null ? '' : `**${priority}** · `}${title}`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  findingLocation: (file, line = null) => `\`${file}\`${line != null ? `, line ${line}` : ''}`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  findingIfLeft: ifLeft => `If left: ${ifLeft}`,
   // Approved
   omittedExplanations: n => `${n} more ${countForm(n, 'explanation was', 'explanations were')} left out because this text reached GitHub's size limit.`,
   // Approved

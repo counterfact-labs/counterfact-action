@@ -43,7 +43,7 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
     let section = previous.get(agent.name);
     if (current.includes(agent) && outcome.kind === 'ok' && outcome.result.comparison === 'recorded') {
       const started = validStart(agent.startedAt) ? `<!-- counterfact-started:${agent.startedAt} -->\n` : '';
-      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), date), outcome.result.findings.length ? copy.findingsHeading + '\n' + renderFindings(outcome.result.findings, Infinity).text : copy.noFindings].join('\n\n');
+      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), date), outcome.result.findings.length ? copy.findingsHeading + '\n\n' + renderFindings(outcome.result.findings, Infinity).text : copy.noFindings].join('\n\n');
     } else if (!section && outcome.kind === 'ok' && outcome.result.comparison === 'unchanged') {
       const baseline = outcome.result.baseline;
       section = [copy.agentHeading(toInertText(agent.name)), copy.unchangedNoSection(codeText(baseline?.commit?.slice(0, 7)), baseline?.recordedAt ? pacificDate(baseline.recordedAt) : date)].join('\n\n');

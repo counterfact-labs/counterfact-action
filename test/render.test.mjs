@@ -2,6 +2,99 @@ import test from 'node:test';import assert from 'node:assert/strict';import { cl
 import { renderIssue } from '../src/issue.mjs';
 export async function report(name,label='Counterfact skill'){const f=await fixture(name);return {name:label,outcome:classify({...f,stdout:typeof f.stdout==='string'?f.stdout:JSON.stringify(f.stdout)}),staleBaseline:null};}
 const comment=agents=>renderComment({shortSha:'abc1234',branch:'main',agents});
+const highFinding = {
+  id: 'return-window', severity: 'high',
+  title: 'Fern can tell customers their return window is 30 days when it is 45.',
+  file: 'agents/add-and-fix/system_prompt.md', line: 13,
+  ifLeft: 'customers with valid returns are turned away.',
+  explanation: 'The prompt says 30 days. The policy allows 45 days.',
+};
+const highBlock = '**High** · Fern can tell customers their return window is 30 days when it is 45.\\\n' +
+  '`agents/add-and-fix/system_prompt.md`, line 13\\\n' +
+  'If left: customers with valid returns are turned away.\n\n' +
+  '<details><summary>Why</summary>\n\nThe prompt says 30 days. The policy allows 45 days.\n\n</details>';
+test('a High finding shows its location, consequence, and collapsed reason', () => {
+  assert.deepEqual(renderFindings([highFinding]), { text: highBlock, omitted: 0 });
+});
+test('an older finding without severity, file, or consequence is an unlabeled block', () => {
+  assert.equal(renderFindings([{ title: 'A rule is missing.', file: null, line: 9, explanation: 'Add a rule.' }]).text,
+    'A rule is missing.\n\n<details><summary>Why</summary>\n\nAdd a rule.\n\n</details>');
+});
+for (const severity of [undefined, null, 'unknown', 'HIGH', '']) test(`unrecognized severity has no label: ${severity}`, () => {
+  assert.equal(renderFindings([{ title: 'A rule is missing.', severity }]).text, 'A rule is missing.');
+});
+for (const ifLeft of [undefined, null, '']) test(`an absent or empty consequence adds no line: ${ifLeft}`, () => {
+  assert.equal(renderFindings([{ title: 'A rule is missing.', file: 'a.md', line: null, ifLeft }]).text,
+    'A rule is missing.\\\n`a.md`');
+});
+test('a non-null empty file still gets a location, and line zero is retained', () => {
+  assert.equal(renderFindings([{ title: 'A rule is missing.', file: '', line: 0 }]).text,
+    'A rule is missing.\\\n``, line 0');
+});
+test('finding titles, paths, consequences, and multiline reasons remain inert', () => {
+  assert.equal(renderFindings([{
+    severity: 'critical', title: '@team *Title*\nNext', file: 'bad`\n@team.md', line: null,
+    ifLeft: '@team [click](https://evil.test)\n<details>', explanation: 'First\nSecond <details>',
+  }]).text, '**High** · @\u2060team \\*Title\\*  Next\\\n' +
+    "`bad' @\u2060team.md`\\\n" +
+    'If left: @\u2060team \\[click\\]\\(https:\u2060//evil.test\\)  &lt;details&gt;\n\n' +
+    '<details><summary>Why</summary>\n\nFirst\n\nSecond &lt;details&gt;\n\n</details>');
+});
+const unsortedFindings = [
+  { title: 'Unknown first', severity: 'unknown' },
+  { title: 'Low first', severity: 'low' },
+  { title: 'Medium first', severity: 'medium' },
+  { title: 'High first', severity: 'high' },
+  { title: 'Unknown second', severity: null },
+  { title: 'Critical second', severity: 'critical' },
+  { title: 'Medium second', severity: 'medium' },
+  { title: 'Low second', severity: 'low' },
+  { title: 'Unknown third' },
+];
+const sortedBlocks = '**High** · High first\n\n**High** · Critical second\n\n' +
+  '**Medium** · Medium first\n\n**Medium** · Medium second\n\n' +
+  '**Low** · Low first\n\n**Low** · Low second\n\nUnknown first\n\nUnknown second\n\nUnknown third';
+test('priorities sort High, Medium, Low, then unlabeled with stable ties', () => {
+  const original = structuredClone(unsortedFindings);
+  assert.equal(renderFindings(unsortedFindings).text, sortedBlocks);
+  assert.deepEqual(unsortedFindings, original);
+});
+for (const kind of ['new', 'fixed', 'no baseline', 'issue']) test(`${kind} findings use the same stable priority order`, () => {
+  const agent = { name: 'Fern', sha: 'abc1234', outcome: { kind: 'ok', result: {
+    comparison: kind === 'issue' ? 'recorded' : kind === 'no baseline' ? 'no_baseline' : 'compared',
+    findings: unsortedFindings, newFindings: kind === 'new' ? unsortedFindings : [],
+    fixedFindings: kind === 'fixed' ? unsortedFindings : [],
+  } } };
+  const body = kind === 'issue' ? renderIssue({ previousBody: null, branch: 'main', date: 'December 21, 2026', agents: [agent] }) : comment([agent]);
+  const heading = kind === 'new' ? '**New in this pull request**' : kind === 'fixed' ? '**Fixed by this pull request**' : '**Findings**';
+  assert.ok(body.includes(heading + '\n\n' + sortedBlocks));
+});
+test('the PR New and Fixed sections render exact finding blocks', async () => {
+  const agent = await report('pr-new-and-fixed', 'Fern');
+  agent.outcome.result.newFindings = [highFinding];
+  agent.outcome.result.fixedFindings = [{ title: 'The old rule is gone.', file: null, explanation: null }];
+  assert.equal(comment([agent]), '<!-- counterfact-action -->\n\n## Counterfact\n\n' +
+    'Counterfact checked commit `abc1234`.\n\n### Fern\n\n' +
+    '**New in this pull request**\n\n' + highBlock + '\n\n**Fixed by this pull request**\n\nThe old rule is gone.');
+});
+test('the no-baseline Findings section renders an exact finding block', async () => {
+  const agent = await report('pr-no-baseline', 'Fern');
+  agent.outcome.result.findings = [highFinding];
+  assert.equal(comment([agent]), '<!-- counterfact-action -->\n\n## Counterfact\n\n' +
+    'Counterfact checked commit `abc1234`.\n\n### Fern\n\n' +
+    "`main` has no recorded Counterfact check for this agent yet, so this list shows every finding in this pull request's version of the agent's files.\n\n" +
+    '**Findings**\n\n' + highBlock);
+});
+test('the daily issue section renders an exact finding block', async () => {
+  const agent = await report('daily-recorded', 'Fern');
+  agent.sha = 'abc1234';
+  agent.outcome.result.findings = [highFinding];
+  assert.equal(renderIssue({ previousBody: null, branch: 'main', date: 'December 21, 2026', agents: [agent] }),
+    '<!-- counterfact-action:issue -->\n\n' +
+    "Counterfact checks `main` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.\n\n" +
+    '<!-- counterfact-agent:RmVybg -->\n### Fern\n\nCounterfact checked commit `abc1234` on December 21, 2026.\n\n' +
+    '**Findings**\n\n' + highBlock + '\n<!-- /counterfact-agent -->');
+});
 const planLink = ' [Choose a plan](https://app.counterfactlabs.example/plan).';
 for (const oncePerPeriod of [true, false]) for (const kind of ['issue', 'requested reply']) {
   const renderRefusal = agents => kind === 'issue'
@@ -65,7 +158,7 @@ for (const [message, planUrl, link] of [
   assert.equal(body.split('console.example/plan').length - 1, 1);
   assert.doesNotMatch(body, /https:\u2060\/\//);
 });
-test('new and fixed findings with collapsed explanations',async()=>{const body=comment([await report('pr-new-and-fixed')]);assert.match(body,/^<!-- counterfact-action -->/);assert.match(body,/Counterfact checked commit `abc1234`\./);assert.match(body,/\*\*New in this pull request\*\*\n- Approval is missing \(`skills\/counterfact\/SKILL.md`, line 7\)/);assert.match(body,/<details><summary>Explanation<\/summary>/);assert.match(body,/\*\*Fixed by this pull request\*\*\n- Two rules conflict/);assert.doesNotMatch(body,/medium|low|severity|https?:|\]\(/i);});
+test('new and fixed findings with collapsed explanations',async()=>{const body=comment([await report('pr-new-and-fixed')]);assert.match(body,/^<!-- counterfact-action -->/);assert.match(body,/Counterfact checked commit `abc1234`\./);assert.ok(body.includes('**New in this pull request**\n\n**Medium** · Approval is missing\\\n`skills/counterfact/SKILL.md`, line 7'));assert.match(body,/<details><summary>Why<\/summary>/);assert.ok(body.includes('**Fixed by this pull request**\n\n**Low** · Two rules conflict'));assert.doesNotMatch(body,/severity|https?:|\]\(/i);});
 test('headline titles from CLI results pass unchanged through the comment and issue',async()=>{
   const pr=await fixture('pr-new-and-fixed'), daily=await fixture('daily-recorded');
   pr.stdout.findings[0].title='Your skill deletes files without approval';
@@ -74,9 +167,9 @@ test('headline titles from CLI results pass unchanged through the comment and is
   daily.stdout.findings[1].title='Your prompt gives conflicting approval rules';
   const agent=output=>({name:'Counterfact skill',outcome:classify({...output,stdout:JSON.stringify(output.stdout)}),sha:'abc123456789'});
   const bodies=[comment([agent(pr)]),renderIssue({previousBody:null,branch:'main',date:'December 18, 2026',agents:[agent(daily)]})];
-  for(const body of bodies) assert.deepEqual(body.split('\n').filter(line=>line.startsWith('- ')),[
-    '- Your skill deletes files without approval (`skills/counterfact/SKILL.md`, line 7)',
-    '- Your prompt gives conflicting approval rules (`skills/counterfact/SKILL.md`, line 31)',
+  for(const body of bodies) assert.deepEqual(body.split('\n').filter(line=>/^\*\*(Medium|Low)\*\* · /.test(line)),[
+    '**Medium** · Your skill deletes files without approval\\',
+    '**Low** · Your prompt gives conflicting approval rules\\',
   ]);
 });
 test('no new findings',async()=>assert.equal(comment([await report('pr-no-new')]).match(/No new problems found/g).length,1));
@@ -113,6 +206,72 @@ test('server refusal text cannot mention people, inject markers, or create links
 });
 test('oversized comments drop explanations and count them',async()=>{const r=await report('pr-new-and-fixed');r.outcome.result.newFindings=Array.from({length:400},(_,i)=>({id:String(i),title:`Finding ${i}`,file:'a.md',line:i+1,explanation:'x'.repeat(400)}));const b=comment([r]);assert.ok(b.length<=60000);assert.match(b,/\d+ more explanations were left out because this text reached GitHub's size limit\./);assert.equal((b.match(/<details>/g)||[]).length,(b.match(/<\/details>/g)||[]).length);});
 test('oversized finding lines are removed after explanations',()=>{const {text,omitted}=renderFindings([{title:'x'.repeat(70000),file:null,line:null,explanation:'why'}],500);assert.ok(text.length<=500);assert.equal(omitted,1);assert.match(text,/1 more explanation was left out/);});
+test('size limits drop the last explanations first, then complete finding blocks', () => {
+  const findings = ['First', 'Second', 'Third'].map((title, i) => ({
+    title, file: `${i}.md`, line: i + 1, severity: 'high', ifLeft: String(i).repeat(16_800), explanation: title.repeat(800),
+  }));
+  const first = '**High** · First\\\n`0.md`, line 1\\\nIf left: ' + '0'.repeat(16_800);
+  const second = '**High** · Second\\\n`1.md`, line 2\\\nIf left: ' + '1'.repeat(16_800);
+  const third = '**High** · Third\\\n`2.md`, line 3\\\nIf left: ' + '2'.repeat(16_800);
+  const firstWhy = '\n\n<details><summary>Why</summary>\n\n' + 'First'.repeat(800) + '\n\n</details>';
+  const secondWhy = '\n\n<details><summary>Why</summary>\n\n' + 'Second'.repeat(800) + '\n\n</details>';
+  const full = renderFindings(findings, Infinity).text;
+  assert.ok(full.length > 60_000);
+  const trimmed = renderFindings(findings);
+  assert.equal(trimmed.omitted, 1);
+  assert.equal(trimmed.text, first + firstWhy + '\n\n' + second + secondWhy + '\n\n' + third +
+    "\n\n1 more explanation was left out because this text reached GitHub's size limit.");
+  const smaller = renderFindings(findings, 30_000);
+  assert.equal(smaller.omitted, 3);
+  assert.equal(smaller.text.trimEnd(), first +
+    "\n\n3 more explanations were left out because this text reached GitHub's size limit.");
+  assert.equal(fitToLimit(['<!-- counterfact-action -->', '**New in this pull request**\n\n' + full], 30_000),
+    '<!-- counterfact-action -->\n\n**New in this pull request**\n\n' + first +
+    "\n\n3 more explanations were left out because this text reached GitHub's size limit.");
+});
+test('size trimming treats unlabeled title-only findings as complete blocks', () => {
+  const findings = [{ title: 'First' }, { title: 'x'.repeat(60_000) }];
+  assert.equal(renderFindings(findings).text,
+    "First\n\n1 more explanation was left out because this text reached GitHub's size limit.");
+});
+test('issue trimming preserves whole finding blocks and paired agent markers', async () => {
+  const agent = await report('daily-recorded', 'Fern');
+  agent.sha = 'abc1234';
+  agent.outcome.result.findings = [highFinding, { title: 'Too large', file: 'large.md', line: 1, ifLeft: 'x'.repeat(60_000), explanation: 'Last reason' }];
+  const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 21, 2026', agents: [agent] });
+  assert.ok(body.length <= 60_000);
+  assert.ok(body.includes(highBlock.split('\n\n<details>')[0]));
+  assert.doesNotMatch(body, /Too large|large\.md|Last reason|<details>/);
+  assert.match(body, /2 more explanations were left out/);
+  assert.equal((body.match(/<!-- counterfact-agent:/g) ?? []).length, 1);
+  assert.equal((body.match(/<!-- \/counterfact-agent -->/g) ?? []).length, 1);
+});
+test('fitting a complete comment trims every list and preserves surrounding report text', () => {
+  const before = '<!-- counterfact-action -->\n\n## Counterfact\n\nCounterfact checked commit `abc1234`.\n\n### Fern\n\n**New in this pull request**\n\n';
+  const newBlock = '**High** · New problem\\\n`new.md`, line 1\\\nIf left: Customers lose time.';
+  const between = '\n\n**Fixed by this pull request**\n\n';
+  const fixedBlock = 'Fixed problem\\\n`old.md`, line 2';
+  const after = '\n\nThis comparison uses the findings recorded for `main` at commit `abc1234`. ' +
+    "The agent's files on `main` changed after that commit, so some findings listed as new or fixed may come from those later changes.\n\n" +
+    '### Spruce\n\n`main` has no recorded Counterfact check for this agent yet.\n\n**Findings**\n\n';
+  const why = '\n\n<details><summary>Why</summary>\n\n' + 'x'.repeat(61_000) + '\n\n</details>';
+  const full = before + newBlock + why + between + fixedBlock + why + after + 'An unlabeled problem' + why;
+  assert.equal(fitToLimit([full], 2000), before + newBlock + between + fixedBlock + after + 'An unlabeled problem' +
+    "\n\n3 more explanations were left out because this text reached GitHub's size limit.");
+});
+test('trimming excess agent sections retains the omitted-explanations notice', () => {
+  const agents = Array.from({ length: 250 }, (_, i) => ({
+    name: String(i).padEnd(190, 'a'), sha: 'abc1234',
+    outcome: { kind: 'ok', result: { comparison: 'recorded', findings: i ? [] : [{
+      title: 'First problem', severity: 'high', file: null, explanation: 'x'.repeat(61_000),
+    }] } },
+  }));
+  const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 21, 2026', agents });
+  assert.ok(body.length <= 60_000);
+  assert.doesNotMatch(body, /First problem|<details>/);
+  assert.equal((body.match(/1 more explanation was left out because this text reached GitHub's size limit\./g) ?? []).length, 1);
+  assert.equal((body.match(/<!-- counterfact-agent:/g) ?? []).length, (body.match(/<!-- \/counterfact-agent -->/g) ?? []).length);
+});
 test('fit keeps the leading marker under a tiny budget',()=>{const b=fitToLimit(['<!-- counterfact-action -->','- '+ 'x'.repeat(500)],200);assert.ok(b.startsWith('<!-- counterfact-action -->'));assert.ok(b.length<=200);});
 test('fork and not-changed comments use their own text',()=>{assert.match(renderForkComment(),/forks yet/);assert.match(renderNotChangedComment('abc1234'),/commit `abc1234` was not checked/);});
 
