@@ -2,7 +2,7 @@
 
 Status: **Approved** (December 18). Sources: December 18 Action plan, wording-approval-2026-12-18.md (Approvals), and wording-approval-2026-12-18-batch2.md (final text and Lead's decisions).
 
-The December 18 and December 19 approvals apply only to entries explicitly marked **Approved** below. The snapshots record that earlier wording. The December 21 once-per-period section has its own approval record below, under Arya's December 18 delegation to Claude. `{…}` are placeholders; agent names, titles, and explanations are user or model content and are rendered through `toInertText`. Finding titles are the console's display titles (`findingPresentation({ title, headline, ifLeft }).displayTitle`), supplied by the CLI. Dates and times are Pacific (`America/Los_Angeles`): `{date}` is like `December 18, 2026`, and `{resetTime}` is `{Month D} at {time}`, like `January 1 at 12:00 AM`. All entries live in `src/copy.mjs` under the IDs below.
+The December 18 and December 19 approvals apply only to entries explicitly marked **Approved** below. The snapshots include the later approved changes recorded below. The December 21 once-per-period section has its own approval record below, under Arya's December 18 delegation to Claude. `{…}` are placeholders; agent names, titles, and explanations are user or model content and are rendered through `toInertText`. Finding titles are the console's display titles (`findingPresentation({ title, headline, ifLeft }).displayTitle`), supplied by the CLI. Dates and times are Pacific (`America/Los_Angeles`): `{date}` is like `December 18, 2026`, and `{resetTime}` is `{Month D} at {time}`, like `January 1 at 12:00 AM`. All entries live in `src/copy.mjs` under the IDs below.
 
 Shared by the comment and the issue:
 
@@ -17,7 +17,7 @@ Shared by the comment and the issue:
 | `dailyRunLimit` | `the account has used today's Counterfact run.` (legacy reason with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
 | `legacyDailyLimit` | `the account's daily Counterfact limit was reached.` (legacy reason for `beta_daily_limit` with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
 | `runsResume` | ` Runs are available again on {resetTime} Pacific.` (with known `resetsAt`, in legacy output or the default fallback; server messages own their reset sentence) | Approved template; changed default use is approved below |
-| `planLink` | ` The account owner can upgrade on the [plan page]({planUrl}).` (legacy output only, with `CF_ACTION_RUNOUT_ONCE=false` and an https `planUrl`) | Approved |
+| `planLink` | ` [Choose a plan]({planUrl}).` (in every mode, with a validated https `planUrl`; each plan URL is linked once per comment) | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 
 Pull request comment:
 
@@ -48,7 +48,7 @@ Daily issue:
 | `noFindings` | `No problems found in the agent's files.` | Approved |
 | `unchangedNoSection` | ``The agent's files have not changed since the check recorded at commit `{shortSha}` on {date}. That check's findings are not listed here because this issue was created after it.`` | Approved |
 | `dailyUnavailable` | `The daily check on {date} could not run because Counterfact was unavailable.` | Approved |
-| `dailyNotChecked` | `The daily check on {date} did not run: ` with `CF_ACTION_RUNOUT_ONCE=false`, followed by the same reason, `runsResume`, and `planLink` as `prNotChecked`; default daily-limit output uses the server explanation and no plan link | Approved template; changed default use is approved below |
+| `dailyNotChecked` | `The daily check on {date} did not run: ` with `CF_ACTION_RUNOUT_ONCE=false`, followed by the same reason, `runsResume`, and `planLink` as `prNotChecked`; default daily-limit output uses the server explanation and `planLink` when known | Approved template; changed default use is approved below |
 | `lastCheckNote` | ` The findings below are from the last check that ran.` (appended to the two lines above) | Approved template; changed default use is approved below |
 
 Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
@@ -94,7 +94,7 @@ Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 
 ## Task 11 metadata and README (Approved)
 
-The tables identify each approved item in the exact snapshots below. Batch 2's final text and Lead's decisions apply; R8 includes the approved first-check run sentence, and R22 includes the approved MIT sentence. The optional Free-plan sentence and optional GitHub CLI setup step are omitted.
+The tables identify each approved item in the exact snapshots below. Batch 2's final text and Lead's decisions apply; R8 includes the approved first-check run sentence, and R22 includes the approved MIT sentence. The README snapshot includes the December 21 changes approved below. The optional GitHub CLI setup step is omitted.
 
 | ID | Location or text | Status |
 |---|---|---|
@@ -107,7 +107,7 @@ The tables identify each approved item in the exact snapshots below. Batch 2's f
 | A7 | kind output description | Approved |
 | A8 | pull-request output description | Approved |
 | A9 | workflow_dispatch input description | Approved |
-| A10 | Workflow cron comment: 14:23 UTC, 6:23 AM Pacific in winter, 7:23 AM in summer | Approved |
+| A10 | Workflow cron comment: 10:23 UTC, 2:23 AM Pacific in winter, 3:23 AM in summer | Approved |
 | M1 | Marketplace name: Counterfact; fallback: Counterfact Agent Check | Approved |
 | R1 | README headings | Approved |
 | R2 | Introduction | Approved |
@@ -197,7 +197,7 @@ runs:
 
 Check an agent's prompt, tools, and configuration once a day and on request in pull requests.
 
-Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding uses the same title as the Counterfact console, without a severity label. The only external link is the link to the plan page, shown when the account has no runs left.
+Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding uses the same title as the Counterfact console, without a severity label. Allowance notices use the server's explanation and reset sentence.
 
 ## Setup
 
@@ -214,7 +214,7 @@ agents:
 
 Give each agent a different name. Each agent can list 1 to 5 files, relative to the repository root, with the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Each path names one file, and glob patterns are not supported.
 
-The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. Each repository is connected to one Counterfact account, and only an admin of the repository on GitHub can connect it.
+The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day. The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.
 
 Add `.github/workflows/counterfact.yml`:
 
@@ -222,7 +222,7 @@ Add `.github/workflows/counterfact.yml`:
 name: Counterfact
 on:
   schedule:
-    - cron: "23 14 * * *"   # once a day at 14:23 UTC (6:23 AM Pacific in winter, 7:23 AM in summer)
+    - cron: "23 10 * * *"   # once a day at 10:23 UTC (2:23 AM Pacific in winter, 3:23 AM in summer)
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -260,7 +260,7 @@ jobs:
       - uses: counterfact-labs/counterfact-action@v1
 ```
 
-Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty. The first run posts a link in the issue and in the job summary: open it, sign in to Counterfact, and connect the repository to your account. Then start the workflow by hand again to record the first check of each agent and create the issue. Each agent's first check uses one run.
+Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent. When the Free runs are used up, the check posts a "Choose a plan" link; sign in there to move the repository to your own account and plan. If the check instead posts a link to connect the repository to an account, open it and sign in, then start the workflow again. If the check finds problems, it opens the issue. With the GitHub identity token, that first check uses one run.
 
 A repository that already saves a Counterfact CI token as the secret `COUNTERFACT_TOKEN` can keep passing it as the `token` input under `with:`, and the Action then uses the token instead.
 
@@ -268,9 +268,11 @@ Keep both jobs, and do not add a checkout step. The gate job accepts or rejects 
 
 ## Daily checks
 
-The workflow starts at 14:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. Each analysis uses one run from the account's plan. When the account has no runs left, the remaining agents wait for a later daily check.
+The workflow starts at 10:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. A check where no agent changed uses no run. When no runs are left, the remaining agents wait for a later daily check.
 
-The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or the account has no runs left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. Counterfact keeps updating a closed issue without reopening it, and if the issue is deleted, Counterfact creates a new one on the next daily check. Removing an agent from `counterfact.yml` removes its section.
+The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or no runs are left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below. If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period. Removing an agent from `counterfact.yml` removes its section.
+
+When the runs for the month or billing period are used up, Counterfact posts one notice in this issue with the server's explanation and the reset time in Pacific time, when the server supplies it. It opens or reopens the issue for the first refusal in each period, even without findings. Later refusals and outages in the same period keep the notice in place while allowing agent sections to update. A successful daily check clears the notice. Closing the issue silences allowance notices until the next period. If Counterfact opened or reopened the issue only for an allowance notice, the first new findings reopen it. A daily-limit refusal adds a notice to an open issue at most once per Pacific day and opens no issue. Hidden markers in the issue body remember reported periods without extra storage. Old daily markers are removed. If no reset time is available, notices use the Pacific month, or the Pacific day for a daily limit.
 
 ## Requested pull request checks
 
@@ -281,6 +283,10 @@ Counterfact checks only the agents whose files the pull request changes, and it 
 Requests from people without write access, comments from bots, and rejected commands cannot cancel an accepted check. Daily checks share one concurrency group, so a daily check waits for a running one to finish instead of overlapping or cancelling it. When several daily checks wait, GitHub keeps only the newest. The gate job posts the fork reply without entering the check job's concurrency group.
 
 The comment names the checked commit and compares its findings with the default branch's recorded check. When the default branch has no recorded check, the comment lists every finding. When the default branch changed the agent's files after its recorded check, the comment says that the comparison uses the older check. The comment includes finding titles, paths, and explanations, and it does not link to results in the console.
+
+If a requested check is refused because no runs are left, Counterfact replies once per pull request per period with the reason and reset time. Fully refused requests in that period leave the reply alone, including after new commits. If some agents were checked, Counterfact updates the same reply with their results, names any refused agents, and keeps the allowance reason and reset sentence. Hidden markers in the comment body preserve that history when a later check updates the reply.
+
+To restore the previous refusal behavior, set `CF_ACTION_RUNOUT_ONCE: 'false'` in the check job's `env`. Refusals then use the previous wording, update the existing reply on every request, and open or reopen daily issues only for findings. Remove the setting to enable once-per-period notices again. This setting is not passed to the CLI.
 
 ## Inputs and outcomes
 
@@ -302,7 +308,7 @@ The check job fails, with an error that says how to fix the problem, when `count
 
 When Counterfact is unavailable, the Action retries each agent for up to 5 minutes, then reports a warning and lets the job succeed, so a Counterfact outage never fails a pull request check. Each agent's check stops after 15 minutes. The Action starts no new agent after 25 minutes, which leaves time to post results before the job's 30-minute timeout, and the remaining agents wait for the next check.
 
-When the account has no runs left, the Action does not retry. It reports a warning with the date and time runs are available again and a link to the plan page, and the job succeeds. Unexpected errors in the Action also report a warning and let the job succeed.
+When no runs are left, the Action does not retry. It reports the reason as a warning, including the reset sentence when supplied by the server, and the job succeeds. Unexpected errors in the Action also report a warning and let the job succeed.
 
 ## Development
 
@@ -368,7 +374,7 @@ Runtime wording and presentation (pull request fallbacks use `This check didn't 
 | Workflow warning | `Counterfact did not check {agentName}: {reason}` with the lowercase server opening and reset sentence, without `See plans:` | Approved 2026-12-21 (Claude, by principle) |
 | Partly checked PR, including repeats | Refused agents retain `### {agentName}` immediately before the allowance sentence whenever another agent is shown, including an agent with an outage | Approved 2026-12-21 (Claude, by principle) |
 | Removed candidate repeat text | `This agent was not checked.` | Withdrawn; no longer shipped, no approval claimed |
-| Plan-link removal in default notices | Remove ` The account owner can upgrade on the [plan page]({planUrl}).` from both notice types; retained with the switch off | Approved 2026-12-21 (Claude, by principle) |
+| Plan links in all refusal notices | Append ` [Choose a plan]({planUrl}).` for a validated https `planUrl` in every mode; omit duplicate plain URL text and link each plan URL once per comment | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | Fully refused PR, checked-commit removal | Omit ``Counterfact checked commit `{shortSha}`.``; retained when any agent has results or the switch is off | Approved 2026-12-21 (Claude, by principle) |
 | Fully refused PR, heading removal | Omit `### {agentName}` for refused agents; retained whenever another agent is shown or with the switch off | Approved 2026-12-21 (Claude, by principle) |
 
@@ -400,3 +406,26 @@ README sentences and removals:
 | Off switch | Remove the setting to enable once-per-period notices again. | Approved 2026-12-21 (Claude, by principle) |
 | Off switch | This setting is not passed to the CLI. | Approved 2026-12-21 (Claude, by principle) |
 | Outcomes | It reports the reason as a warning, including the reset sentence when supplied by the server, and the job succeeds. | Approved 2026-12-21 (Claude, by principle) |
+
+## Free runs without an account and refusal plan links (December 21)
+
+Status: **Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation)**. This approval covers the exact strings below and the updated README snapshot above. The plan link applies to default and legacy refusal notices and supersedes the earlier removal from default notices. The connect notice remains available when the server returns `not_connected`.
+
+| ID or location | Exact text | Status |
+|---|---|---|
+| `planLink` | ` [Choose a plan]({planUrl}).` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R6, Free runs | `It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R6, shared Free runs | `The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R8, first check | `Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R8, plan link | `When the Free runs are used up, the check posts a "Choose a plan" link; sign in there to move the repository to your own account and plan.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R8, connect fallback | `If the check instead posts a link to connect the repository to an account, open it and sign in, then start the workflow again.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R8, findings | `If the check finds problems, it opens the issue.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R8, first-check run | `With the GitHub identity token, that first check uses one run.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R10, GitHub identity token | `With the GitHub identity token, one check uses one run, however many agents it analyzes.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R10, saved CI token | `With a saved CI token, each analysis uses one run.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R10, unchanged check | `A check where no agent changed uses no run.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R10, remaining agents | `When no runs are left, the remaining agents wait for a later daily check.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R11, previous findings | `When Counterfact is unavailable or no runs are left, the issue keeps the previous findings and adds a line that says why.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| Daily issue, allowance notice | `When the runs for the month or billing period are used up, Counterfact posts one notice in this issue with the server's explanation and the reset time in Pacific time, when the server supplies it.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| Pull requests, refusal reply | `If a requested check is refused because no runs are left, Counterfact replies once per pull request per period with the reason and reset time.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| R20, outcomes | `When no runs are left, the Action does not retry.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
