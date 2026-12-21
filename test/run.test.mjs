@@ -521,7 +521,7 @@ test('a near-limit PR reply counts omitted explanations once after reserving per
   const body = s.gh.comments[0].body;
   assert.ok(body.length <= 60_000);
   assert.match(body, /<!-- counterfact-action:refusal:/);
-  assert.equal((body.match(/^- Finding /gm) ?? []).length, 1000);
+  assert.equal((body.match(/^Finding /gm) ?? []).length, 1000);
   const omitted = [...body.matchAll(/(\d+) more explanations were left out because this text reached GitHub's size limit\./g)];
   assert.equal(omitted.length, 1);
   const explanations = (body.match(/<details>/g) ?? []).length;

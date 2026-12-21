@@ -70,7 +70,7 @@ export function httpsUrl(value) {
   try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null; } catch { return null; }
 }
 const comparisons = ['compared', 'no_baseline', 'recorded', 'superseded', 'unchanged'];
-const validFindings = findings => Array.isArray(findings) && findings.every(f => f && typeof f.id === 'string' && typeof f.title === 'string' && (f.file === null || typeof f.file === 'string') && (f.line === null || Number.isInteger(f.line)) && (f.explanation === null || typeof f.explanation === 'string'));
+const validFindings = findings => Array.isArray(findings) && findings.every(f => f && typeof f.id === 'string' && typeof f.title === 'string' && (f.file === null || typeof f.file === 'string') && (f.line === null || Number.isInteger(f.line)) && (f.explanation === null || typeof f.explanation === 'string') && (f.severity == null || typeof f.severity === 'string') && (f.headline === undefined || typeof f.headline === 'string') && (f.ifLeft === undefined || typeof f.ifLeft === 'string'));
 export function classify({ exitCode, stdout, timedOut = false }) {
   const unreadable = (retryable = true) => ({ kind: 'service', message: copy.unreadableOutput, retryable });
   if (timedOut) return { kind: 'service', message: copy.timedOut, retryable: true };

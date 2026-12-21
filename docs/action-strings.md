@@ -2,15 +2,18 @@
 
 Status: **Approved** (December 18). Sources: December 18 Action plan, wording-approval-2026-12-18.md (Approvals), and wording-approval-2026-12-18-batch2.md (final text and Lead's decisions).
 
-The December 18 and December 19 approvals apply only to entries explicitly marked **Approved** below. The snapshots include the later approved changes recorded below. The December 21 once-per-period section has its own approval record below, under Arya's December 18 delegation to Claude. `{…}` are placeholders; agent names, titles, and explanations are user or model content and are rendered through `toInertText`. Finding titles are the console's display titles (`findingPresentation({ title, headline, ifLeft }).displayTitle`), supplied by the CLI. Dates and times are Pacific (`America/Los_Angeles`): `{date}` is like `December 18, 2026`, and `{resetTime}` is `{Month D} at {time}`, like `January 1 at 12:00 AM`. All entries live in `src/copy.mjs` under the IDs below.
+The December 18 and December 19 approvals apply only to entries explicitly marked **Approved** below. The snapshots include the later approved changes recorded below. The December 21 once-per-period section has its own approval record below, under Arya's December 18 delegation to Claude. `{…}` are placeholders; agent names, titles, consequences (`ifLeft`), and explanations are user or model content and are rendered through `toInertText`. Finding titles are the console's display titles (`findingPresentation({ title, headline, ifLeft }).displayTitle`), supplied by the CLI. Dates and times are Pacific (`America/Los_Angeles`): `{date}` is like `December 18, 2026`, and `{resetTime}` is `{Month D} at {time}`, like `January 1 at 12:00 AM`. All entries live in `src/copy.mjs` under the IDs below.
 
 Shared by the comment and the issue:
 
 | ID | Text | Status |
 |---|---|---|
 | `agentHeading` | `### {agentName}` | Approved |
-| `findingLine` | ``- {title} (`{file}`, line {line})``; without a line ``- {title} (`{file}`)``; without a file `- {title}` | Approved |
-| `explanationSummary` | `<details><summary>Explanation</summary>` … `</details>` | Approved |
+| `priorityHigh` / `priorityMedium` / `priorityLow` | `High` / `Medium` / `Low` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `findingLine` | `**{priority}** · {title}`; without a priority `{title}` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `findingLocation` | `` `{file}`, line {line} ``; without a line `` `{file}` ``; omitted when the file is null | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `findingIfLeft` | `If left: {ifLeft}`; omitted without a non-empty `ifLeft` string | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `explanationSummary` | `<details><summary>Why</summary>` … `</details>` | Approved (Claude, under the December 18, 2026 wording delegation) |
 | `findingsHeading` | `**Findings**` | Approved |
 | `omittedExplanations` | `{n} more explanation was left out because this text reached GitHub's size limit.` / `{n} more explanations were left out …` | Approved |
 | `runsExhausted` | `the account has used all its Counterfact runs for this period.` (legacy reason with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
@@ -18,6 +21,34 @@ Shared by the comment and the issue:
 | `legacyDailyLimit` | `the account's daily Counterfact limit was reached.` (legacy reason for `beta_daily_limit` with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
 | `runsResume` | ` Runs are available again on {resetTime} Pacific.` (with known `resetsAt`, in legacy output or the default fallback; server messages own their reset sentence) | Approved template; changed default use is approved below |
 | `planLink` | ` [Choose a plan]({planUrl}).` (in every mode, with a validated https `planUrl`; each plan URL is linked once per comment) | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+
+Finding layout A (December 21): **Approved (Claude, under the December 18, 2026 wording delegation)**. Every list sorts findings High, Medium, Low, then unlabeled, retaining the CLI's order within each group. Severity `critical` or `high` maps to High, `medium` maps to Medium, and `low` maps to Low. Missing, null, or unknown severity omits the label and separator. Blocks have no bullets and are separated by a blank line. Lines within a block use a trailing backslash for a GitHub hard line break. Locations retain `codeText` escaping, and explanations retain their existing text handling.
+
+The issue's agent sections, the pull request's New and Fixed sections, and the no-baseline Findings list use this block snapshot:
+
+```markdown
+**High** · Fern can tell customers their return window is 30 days when it is 45.\
+`agents/add-and-fix/system_prompt.md`, line 13\
+If left: customers with valid returns are turned away.
+
+<details><summary>Why</summary>
+
+The prompt says 30 days. The policy allows 45 days.
+
+</details>
+```
+
+An older CLI finding without a severity, file, or consequence has this shape:
+
+```markdown
+A rule is missing.
+
+<details><summary>Why</summary>
+
+Add a rule.
+
+</details>
+```
 
 Pull request comment:
 
@@ -197,7 +228,7 @@ runs:
 
 Check an agent's prompt, tools, and configuration once a day and on request in pull requests.
 
-Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding uses the same title as the Counterfact console, without a severity label. Allowance notices use the server's explanation and reset sentence.
+Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. When someone requests a check on a pull request, Counterfact reports new and fixed findings in one comment, with explanations in collapsed sections. Each finding shows the Counterfact console's title and priority label (High, Medium, or Low). When available, it also says what happens if it is left. Allowance notices use the server's explanation and reset sentence.
 
 ## Setup
 

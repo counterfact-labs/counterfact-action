@@ -10,17 +10,20 @@ The daily check on December 18, 2026 did not run: the account has used all its C
 Counterfact checked commit `abc1234` on December 17, 2026.
 
 **Findings**
-- Approval is missing (`skills/counterfact/SKILL.md`, line 7)
 
-<details><summary>Explanation</summary>
+**Medium** · Approval is missing\
+`skills/counterfact/SKILL.md`, line 7
+
+<details><summary>Why</summary>
 
 The skill deletes files without asking the user first.
 
 </details>
 
-- Two rules conflict (`skills/counterfact/SKILL.md`, line 31)
+**Low** · Two rules conflict\
+`skills/counterfact/SKILL.md`, line 31
 
-<details><summary>Explanation</summary>
+<details><summary>Why</summary>
 
 Line 31 says always ask, and line 40 says never ask.
 
@@ -33,17 +36,20 @@ Line 31 says always ask, and line 40 says never ask.
 Counterfact checked commit `abc1234` on December 17, 2026.
 
 **Findings**
-- Approval is missing (`skills/counterfact/SKILL.md`, line 7)
 
-<details><summary>Explanation</summary>
+**Medium** · Approval is missing\
+`skills/counterfact/SKILL.md`, line 7
+
+<details><summary>Why</summary>
 
 The skill deletes files without asking the user first.
 
 </details>
 
-- Two rules conflict (`skills/counterfact/SKILL.md`, line 31)
+**Low** · Two rules conflict\
+`skills/counterfact/SKILL.md`, line 31
 
-<details><summary>Explanation</summary>
+<details><summary>Why</summary>
 
 Line 31 says always ask, and line 40 says never ask.
 
