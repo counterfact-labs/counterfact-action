@@ -58,6 +58,10 @@ export const copy = Object.freeze({
   dailyUnavailable: (date) => `The daily check on ${date} could not run because Counterfact was unavailable.`,
   // Approved (Spec sentences retain their approved wording).
   dailyNotChecked: (date) => `The daily check on ${date} did not run: `,
+  // Approved 2026-12-21 (Claude, by principle): nightly allowance prefix.
+  tonightNotChecked: "Tonight's check didn't run: ",
+  // Approved 2026-12-21 (Claude, by principle): pull request allowance prefix.
+  requestedNotChecked: "This check didn't run: ",
   // Approved (Spec sentences retain their approved wording).
   lastCheckNote: " The findings below are from the last check that ran.",
   // Approved (Spec sentences retain their approved wording).
@@ -158,5 +162,4 @@ export const copy = Object.freeze({
   omittedExplanations: n => `${n} more ${countForm(n, 'explanation was', 'explanations were')} left out because this text reached GitHub's size limit.`,
   // Approved
   failOnNew: n => `This pull request adds ${n} new Counterfact ${countForm(n, 'finding', 'findings')}, and fail-on-new is true.`,
-  notCheckedReason: code => code === 'daily_run_limit' ? copy.dailyRunLimit : code === 'beta_daily_limit' ? copy.legacyDailyLimit : copy.runsExhausted,
 });

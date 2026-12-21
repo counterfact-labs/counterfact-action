@@ -1,5 +1,5 @@
 {
-  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "source": "wt-runout/src/lib/runs/messages.ts: runsExhaustedMessage, free",
   "exitCode": 4,
   "stdout": {
     "schemaVersion": 1,
@@ -11,7 +11,7 @@
     "error": {
       "class": "out_of_runs",
       "code": "runs_exhausted",
-      "message": "runs_exhausted",
+      "message": "This account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific.",
       "resetsAt": "2027-01-01T08:00:00Z",
       "planUrl": "https://app.counterfactlabs.example/plan"
     }

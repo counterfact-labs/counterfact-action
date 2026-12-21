@@ -1,6 +1,7 @@
 import { copy, pacificDate } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { codeText, renderFindings, renderNotChecked, fitToLimit } from './render.mjs';
+import { refusalMarker, refusalMarkers, currentDailyMarkers, currentRefusalNotice } from './refusal.mjs';
 export function parseSections(body) {
   const sections = new Map();
   const re = /<!-- counterfact-agent:([A-Za-z0-9_-]+) -->\n([\s\S]*?)\n<!-- \/counterfact-agent -->/g;
@@ -15,17 +16,28 @@ export function parseSections(body) {
 const STARTED = /^<!-- counterfact-started:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) -->\n/;
 const startedOf = section => section?.match(STARTED)?.[1] ?? null;
 const validStart = value => typeof value === 'string' && STARTED.test(`<!-- counterfact-started:${value} -->\n`);
-export function renderIssue({ previousBody, branch, date, agents }) {
+export function renderIssue({ previousBody, branch, date, agents, now = Date.now(), oncePerPeriod = true }) {
   const previous = parseSections(previousBody ?? '');
   // Overlapping runs can finish out of order; a result from a check that started earlier than the one shown is dropped.
   const isCurrent = a => { const shown = startedOf(previous.get(a.name)); return !shown || !validStart(a.startedAt) || a.startedAt >= shown; };
   const current = agents.filter(isCurrent);
   if (previousBody && agents.length && !current.length) return null;
-  const parts = [copy.issueMarker, copy.issueIntro(codeText(branch))];
   const service = current.find(a => a.outcome.kind === 'service');
   const refused = current.find(a => a.outcome.kind === 'out_of_runs');
-  if (service) parts.push(copy.dailyUnavailable(date) + copy.lastCheckNote);
-  if (refused) parts.push(renderNotChecked(refused.outcome, copy.dailyNotChecked(date)) + copy.lastCheckNote);
+  const markers = oncePerPeriod ? currentDailyMarkers(previousBody, date) : [];
+  const marker = oncePerPeriod && refused ? refusalMarker(refused.outcome, date, now) : null;
+  const previousNotice = oncePerPeriod ? currentRefusalNotice(previousBody, date, now) : null;
+  const dailyNoticeShown = refused?.outcome.dailyLimit && previousNotice;
+  const refusalShown = marker && (markers.includes(marker) || dailyNoticeShown);
+  if (marker && !refusalShown) markers.push(marker);
+  const parts = [copy.issueMarker, ...markers, copy.issueIntro(codeText(branch))];
+  let notice = (service || refused) ? previousNotice : null;
+  if (refused && !oncePerPeriod) notice = renderNotChecked(refused.outcome, copy.dailyNotChecked(date), true) + copy.lastCheckNote;
+  else if (refused && !refusalShown) notice = renderNotChecked(refused.outcome, refused.outcome.runsExhausted ? copy.tonightNotChecked : copy.dailyNotChecked(date)) + (previous.size ? copy.lastCheckNote : '');
+  // Legacy output lists both failures. Once-per-period notices take priority so
+  // subsequent outages cannot replace them with a new dated line each night.
+  if (service && (!oncePerPeriod || !notice)) parts.push(copy.dailyUnavailable(date) + copy.lastCheckNote);
+  if (notice) parts.push(notice);
   for (const agent of agents) {
     const { outcome } = agent;
     let section = previous.get(agent.name);
@@ -38,7 +50,12 @@ export function renderIssue({ previousBody, branch, date, agents }) {
     }
     if (section) parts.push(`${copy.sectionStart(Buffer.from(agent.name).toString('base64url'))}\n${section}\n${copy.sectionEnd}`);
   }
-  const body = fitToLimit(parts);
+  let body = fitToLimit(parts);
+  // A dismissal of an allowance-only issue must not silence its first findings.
+  // Consume this marker as soon as findings are shown, even if the issue is open.
+  if (previousBody?.endsWith(ALLOWANCE_ONLY) && !body.includes(copy.findingsHeading)) body += ALLOWANCE_ONLY;
+  const recorded = current.some(agent => agent.outcome.kind === 'ok' && agent.outcome.result.comparison === 'recorded');
+  if (oncePerPeriod && refusalShown && !recorded && previousBody?.endsWith(CLOSED_CLEAN)) body += CLOSED_CLEAN;
   // Unchanged days write nothing unless a section is missing, an agent was removed, or an old notice must clear.
   return previousBody !== null && body === previousBody ? null : body;
 }
@@ -51,28 +68,39 @@ export async function upsertIssue(github, body) {
   await github.createIssue(copy.issueTitle, body); return 'created';
 }
 // A check with no findings stays quiet: it opens no issue, and it closes the open one after showing that the findings are gone.
-// New findings reopen only an issue this action closed; an issue a maintainer closed stays closed and is updated in place.
+// New findings reopen an issue this action closed or opened solely for an allowance notice.
+// An issue a maintainer closed while it listed findings stays closed and is updated in place.
 const CLOSED_CLEAN = '\n<!-- counterfact-action:closed-clean -->';
-export async function publishIssue(github, { previous, body, clean }) {
+const ALLOWANCE_ONLY = '\n\n<!-- counterfact-action:allowance-only -->';
+export async function publishIssue(github, { previous, body, clean, runsExhausted = false, oncePerPeriod = true }) {
+  if (oncePerPeriod && body === null && !clean) return 'unchanged';
+  // Exhausted accounts need one visible notice per period, even when there are no findings.
+  const newPeriod = oncePerPeriod && runsExhausted && refusalMarkers(body).some(marker => !refusalMarkers(previous?.body).includes(marker));
+  if (newPeriod) {
+    if (previous?.state !== 'open' && !body.includes(copy.findingsHeading) && !body.endsWith(ALLOWANCE_ONLY)) body += ALLOWANCE_ONLY;
+    if (previous) { await github.updateIssue(previous.number, body, previous.state === 'closed' ? 'open' : undefined); return previous.state === 'closed' ? 'reopened' : 'updated'; }
+    await github.createIssue(copy.issueTitle, body); return 'created';
+  }
   const shown = body ?? previous?.body ?? '';
-  // Only findings open or reopen an issue. An outage or an empty plan never does; it may still update an issue that is already open.
+  // Outages and daily limits stay quiet without an open issue.
   if (!shown.includes(copy.findingsHeading)) {
     if (previous?.state !== 'open') return 'quiet';
     if (clean) { await github.updateIssue(previous.number, shown + CLOSED_CLEAN, 'closed'); return 'closed'; }
     if (body === null) return 'unchanged';
     await github.updateIssue(previous.number, body); return 'updated';
   }
-  if (previous?.state === 'closed' && previous.body.endsWith(CLOSED_CLEAN)) {
-    await github.updateIssue(previous.number, body ?? previous.body.slice(0, -CLOSED_CLEAN.length), 'open'); return 'reopened';
+  if (previous?.state === 'closed' && (previous.body.endsWith(CLOSED_CLEAN) || previous.body.endsWith(ALLOWANCE_ONLY))) {
+    const marker = previous.body.endsWith(CLOSED_CLEAN) ? CLOSED_CLEAN : ALLOWANCE_ONLY;
+    await github.updateIssue(previous.number, body ?? previous.body.slice(0, -marker.length), 'open'); return 'reopened';
   }
   if (body === null) return 'unchanged';
   if (previous) { await github.updateIssue(previous.number, body); return 'updated'; }
   await github.createIssue(copy.issueTitle, body); return 'created';
 }
 // A repository not yet linked to an account gets one sentence and the link. A closed issue stays closed.
-export async function publishConnectIssue(github, connectUrl) {
+export async function publishConnectIssue(github, connectUrl, oncePerPeriod = true) {
   const previous = await findIssue(github);
-  const body = [copy.issueMarker, copy.notConnected(connectUrl)].join('\n\n');
+  const body = [copy.issueMarker, ...(oncePerPeriod ? refusalMarkers(previous?.body) : []), copy.notConnected(connectUrl)].join('\n\n');
   if (!previous) { await github.createIssue(copy.issueTitle, body); return 'created'; }
   if (previous.state === 'closed') return 'quiet';
   if (previous.body === body) return 'unchanged';

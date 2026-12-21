@@ -1,11 +1,11 @@
-import test from 'node:test';import assert from 'node:assert/strict';import { renderIssue,parseSections,upsertIssue,findIssue } from '../src/issue.mjs';import { createFakeGitHub } from './helpers/fake-github.mjs';import { daily } from './helpers/outcomes.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import { renderIssue,parseSections,upsertIssue,findIssue,publishConnectIssue } from '../src/issue.mjs';import { createFakeGitHub } from './helpers/fake-github.mjs';import { daily } from './helpers/outcomes.mjs';
 const render=(agents,previousBody=null)=>renderIssue({previousBody,branch:'main',date:'December 18, 2026',agents});
 const own=body=>({number:2,title:'Counterfact: agent check',body,userType:'Bot',state:'open'});
 test('first daily run creates findings for each agent',async()=>{const gh=createFakeGitHub();const body=render([await daily('A'),await daily('B')]);await upsertIssue(gh,body);assert.equal(gh.issues.length,1);assert.equal(gh.issues[0].title,'Counterfact: agent check');assert.match(body,/^<!-- counterfact-action:issue -->/);assert.match(body,/Counterfact checked commit `abc1234` on December 18, 2026\./);assert.match(body,/<details><summary>Explanation<\/summary>/);assert.deepEqual([...parseSections(body).keys()],['A','B']);});
 test('unchanged agent keeps previous section byte for byte while another changes',async()=>{const old=render([await daily('A'),await daily('B')]);const fresh=render([await daily('A','daily-unchanged'),await daily('B','daily-recorded-clean')],old);assert.equal(parseSections(fresh).get('A'),parseSections(old).get('A'));assert.match(parseSections(fresh).get('B'),/No problems found/);});
 test('all agents unchanged or superseded leave the issue alone',async()=>{const old=render([await daily('A'),await daily('B')]);assert.equal(render([await daily('A','daily-unchanged'),await daily('B','daily-superseded')],old),null);});
 test('unchanged agent without a section shows baseline note',async()=>{const b=render([await daily('A','daily-unchanged')]);assert.match(b,/have not changed since the check recorded at commit `0123456` on December 18, 2026/);});
-test('out of runs keeps sections and adds one status line with a plan link',async()=>{const old=render([await daily('A'),await daily('B')]);const b=render([await daily('A','out-of-runs'),await daily('B','out-of-runs')],old);assert.equal(parseSections(b).get('A'),parseSections(old).get('A'));assert.equal((b.match(/The daily check on/g)||[]).length,1);assert.equal((b.match(/\]\(https/g)||[]).length,1);assert.match(b,/findings below are from the last check/);assert.match(b,/the account has used all its Counterfact runs for this period/);assert.match(b,/The account owner can upgrade on the \[plan page\]/);});
+test('out of runs keeps sections and adds one complete status sentence',async()=>{const old=render([await daily('A'),await daily('B')]);const b=render([await daily('A','out-of-runs'),await daily('B','out-of-runs')],old);assert.equal(parseSections(b).get('A'),parseSections(old).get('A'));assert.equal((b.match(/Tonight's check didn't run:/g)||[]).length,1);assert.equal((b.match(/\]\(https/g)||[]).length,0);assert.match(b,/findings below are from the last check/);assert.ok(b.includes("Tonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific."));});
 test('service, input, and superseded keep old sections',async()=>{const old=render([await daily('A')]);for(const f of ['service-unavailable','remote-required','daily-superseded']){const b=render([await daily('A',f)],old);if(b)assert.equal(parseSections(b).get('A'),parseSections(old).get('A'));if(f==='service-unavailable')assert.match(b,/could not run because Counterfact was unavailable/);}});
 test('removed agents are dropped even when the remaining agents are unchanged',async()=>{const old=render([await daily('A'),await daily('B')]);const b=render([await daily('A','daily-unchanged')],old);assert.deepEqual([...parseSections(b).keys()],['A']);});
 test('finds lowest numbered own issue ignoring humans and different titles',async()=>{const body=render([await daily('A')]);const gh=createFakeGitHub({issues:[{...own(body),number:9}, {...own(body),number:1,userType:'User'}, {...own(body),number:3,title:'Other'},own(body)]});assert.equal((await findIssue(gh)).number,2);await upsertIssue(gh,body+' updated');assert.equal(gh.issues.length,4);assert.ok(gh.issues.find(i=>i.number===2).body.endsWith(' updated'));});
@@ -56,4 +56,77 @@ test('a healthy unchanged check removes an earlier failure notice and keeps the 
   assert.doesNotMatch(recovered, /could not run|did not run|last check that ran/);
   assert.equal(parseSections(recovered).get('A'), parseSections(recorded).get('A'));
   assert.equal(render([await at('A', 'daily-unchanged', T3)], recovered), null);
+});
+
+test('a connect notice preserves the previously reported refusal period', async () => {
+  const refused = await daily('A', 'out-of-runs');
+  const gh = createFakeGitHub({ issues: [own(render([refused]))] });
+  await publishConnectIssue(gh, 'https://console.example/connect');
+  assert.match(gh.issues[0].body, /Connect this repository/);
+  const body = render([refused], gh.issues[0].body);
+  assert.doesNotMatch(body, /Tonight's check didn't run/);
+  assert.equal(render([refused], body), null);
+});
+
+for (const next of ['daily-recorded', 'service-unavailable']) test(`${next} updates the issue without repeating a refusal from the same period`, async () => {
+  const refused = await daily('B', 'out-of-runs');
+  const stopped = render([refused]);
+  const recovered = render([await daily('A', 'daily-recorded-clean'), await daily('B', 'daily-recorded-clean')], stopped);
+  assert.doesNotMatch(recovered, /Tonight's check didn't run/);
+  const updated = render([await daily('A', next), refused], recovered);
+  if (next === 'daily-recorded') assert.match(parseSections(updated).get('A'), /\*\*Findings\*\*/);
+  else assert.match(updated, /Counterfact was unavailable/);
+  assert.doesNotMatch(updated, /Tonight's check didn't run/);
+  const removed = render([refused], updated);
+  assert.deepEqual([...parseSections(removed).keys()], ['B']);
+  assert.equal(render([refused], removed), null);
+});
+
+test('a current allowance notice survives an outage and the following refusal', async () => {
+  const refused = await daily('A', 'out-of-runs');
+  const stopped = render([refused]);
+  const outage = render([await daily('A', 'service-unavailable')], stopped);
+  assert.equal(outage, null);
+  assert.equal(render([refused], outage ?? stopped), null);
+  assert.match(stopped, /Tonight's check didn't run: this account/);
+});
+
+test('default mixed failures show the allowance notice and stay quiet on later outages', async () => {
+  const agents = [await daily('A', 'service-unavailable'), await daily('B', 'out-of-runs')];
+  const stopped = renderIssue({ previousBody: null, branch: 'main', date: 'December 18, 2026', now: Date.parse('2026-12-18T20:00:00Z'), agents });
+  assert.equal(stopped, "<!-- counterfact-action:issue -->\n\n<!-- counterfact-action:refusal:cGVyaW9kOjIwMjctMDEtMDFUMDg6MDA6MDAuMDAwWg -->\n\nCounterfact checks `main` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.\n\nTonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific.");
+  for (const next of [agents, [await daily('A', 'service-unavailable'), await daily('B', 'service-unavailable')]]) {
+    assert.equal(renderIssue({ previousBody: stopped, branch: 'main', date: 'December 19, 2026', now: Date.parse('2026-12-19T20:00:00Z'), agents: next }), null);
+  }
+});
+
+test('repeated refusals still remove agents deleted from the configuration', async () => {
+  const refused = await daily('A', 'out-of-runs');
+  const shown = render([refused, await daily('B')]);
+  const updated = render([refused], shown);
+  assert.notEqual(updated, null);
+  assert.deepEqual([...parseSections(updated).keys()], []);
+  assert.match(updated, /Tonight's check didn't run: this account/);
+  assert.equal(render([refused], updated), null);
+});
+
+test('old daily markers are pruned when a new daily-limit notice is shown', async () => {
+  const refused = await daily('A', 'daily-run-limit');
+  const first = render([refused]);
+  const second = renderIssue({ previousBody: first, branch: 'main', date: 'December 19, 2026', agents: [refused] });
+  assert.equal((second.match(/<!-- counterfact-action:refusal:/g) ?? []).length, 1);
+  assert.match(second, /The daily check on December 19, 2026 did not run:/);
+});
+
+test('an expired period notice clears when a later outage occurs', async () => {
+  const stopped = render([await daily('A', 'out-of-runs')]);
+  const body = renderIssue({ previousBody: stopped, branch: 'main', date: 'January 1, 2027', now: Date.parse('2027-01-01T08:01:00Z'), agents: [await daily('A', 'service-unavailable')] });
+  assert.doesNotMatch(body, /Tonight's check didn't run/);
+  assert.match(body, /Counterfact was unavailable/);
+});
+
+test('a daily limit cannot displace a current monthly allowance notice', async () => {
+  const stopped = render([await daily('A', 'out-of-runs')]);
+  const body = render([await daily('A', 'daily-run-limit')], stopped);
+  assert.match(body ?? stopped, /Tonight's check didn't run: this account has used its 3 runs for this month/);
 });

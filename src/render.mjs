@@ -1,4 +1,4 @@
-import { copy, pacificResetTime } from './copy.mjs';
+import { copy } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { httpsUrl } from './cli.mjs';
 export const MARKER = copy.marker;
@@ -47,26 +47,28 @@ export function renderFindings(findings, budget = MAX_BODY_CHARS) {
   // Findings need contiguous list lines before their optional details block.
   return fit(parts, budget);
 }
-export function renderNotChecked(outcome, prefix) {
-  let text = prefix + copy.notCheckedReason(outcome.code);
-  if (outcome.resetsAt && Number.isFinite(Date.parse(outcome.resetsAt))) text += copy.runsResume(pacificResetTime(outcome.resetsAt));
-  const url = httpsUrl(outcome.planUrl);
+export function renderNotChecked(outcome, prefix, legacy = false) {
+  let text = prefix + toInertText(legacy ? outcome.legacyMessage : outcome.message);
+  const url = legacy ? httpsUrl(outcome.planUrl) : null;
   // Encode Markdown/HTML delimiters so a valid URL cannot inject another link.
   if (url) text += copy.planLink(url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
   return text;
 }
-export function renderComment({ shortSha, branch, agents }) {
-  const parts = [MARKER, copy.title, copy.checkedCommit(codeText(shortSha))];
+export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok'), limit = MAX_BODY_CHARS }) {
+  /** @type {string[]} */
+  const parts = [MARKER, copy.title];
+  if (hasResults || !oncePerPeriod) parts.push(copy.checkedCommit(codeText(shortSha)));
+  const refused = agents.filter(agent => agent.outcome.kind === 'out_of_runs');
   const linked = new Set();
   for (const agent of agents) {
     const { outcome } = agent;
-    if (outcome.kind === 'input') continue;
+    if (outcome.kind === 'input' || (oncePerPeriod && outcome.kind === 'out_of_runs')) continue;
     parts.push(copy.agentHeading(toInertText(agent.name)));
     if (outcome.kind === 'service') parts.push(copy.unavailable);
-    if (outcome.kind === 'out_of_runs') {
+    if (!oncePerPeriod && outcome.kind === 'out_of_runs') {
       const planUrl = linked.has(outcome.planUrl) ? null : outcome.planUrl;
       if (planUrl) linked.add(planUrl);
-      parts.push(renderNotChecked({ ...outcome, planUrl }, copy.prNotChecked));
+      parts.push(renderNotChecked({ ...outcome, planUrl }, copy.prNotChecked, true));
     }
     if (outcome.kind !== 'ok') continue;
     const r = outcome.result;
@@ -78,7 +80,11 @@ export function renderComment({ shortSha, branch, agents }) {
       if (agent.staleBaseline) parts.push(copy.staleBaseline(codeText(branch), codeText(agent.staleBaseline.commit.slice(0, 7))));
     }
   }
-  return fitToLimit(parts);
+  if (oncePerPeriod && refused.length) {
+    if (agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'service')) for (const agent of refused) parts.push(copy.agentHeading(toInertText(agent.name)));
+    parts.push(renderNotChecked(refused[0].outcome, copy.requestedNotChecked));
+  }
+  return fitToLimit(parts, limit);
 }
 export const renderNotChangedComment = shortSha => [MARKER, copy.title, copy.notChanged(codeText(shortSha))].join('\n\n');
 export const renderForkComment = () => [MARKER, copy.title, copy.fork].join('\n\n');
