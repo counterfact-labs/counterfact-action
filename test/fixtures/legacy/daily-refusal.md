@@ -2,7 +2,7 @@
 
 Counterfact checks `main` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.
 
-The daily check on December 18, 2026 did not run: the account has used all its Counterfact runs for this period. Runs are available again on January 1 at 12:00 AM Pacific. To keep checking, [choose a plan](https://app.counterfactlabs.example/plan). The findings below are from the last check that ran.
+The daily check on December 18, 2026 did not run: the account has used all its Counterfact runs for this period. Runs are available again on January 1 at 12:00 AM Pacific. [Choose a plan](https://app.counterfactlabs.example/plan). The findings below are from the last check that ran.
 
 <!-- counterfact-agent:QQ -->
 ### A

@@ -94,7 +94,7 @@ test('a current allowance notice survives an outage and the following refusal', 
 test('default mixed failures show the allowance notice and stay quiet on later outages', async () => {
   const agents = [await daily('A', 'service-unavailable'), await daily('B', 'out-of-runs')];
   const stopped = renderIssue({ previousBody: null, branch: 'main', date: 'December 18, 2026', now: Date.parse('2026-12-18T20:00:00Z'), agents });
-  assert.equal(stopped, "<!-- counterfact-action:issue -->\n\n<!-- counterfact-action:refusal:cGVyaW9kOjIwMjctMDEtMDFUMDg6MDA6MDAuMDAwWg -->\n\nCounterfact checks `main` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.\n\nTonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific. To keep checking, [choose a plan](https://app.counterfactlabs.example/plan).");
+  assert.equal(stopped, "<!-- counterfact-action:issue -->\n\n<!-- counterfact-action:refusal:cGVyaW9kOjIwMjctMDEtMDFUMDg6MDA6MDAuMDAwWg -->\n\nCounterfact checks `main` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.\n\nTonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific. [Choose a plan](https://app.counterfactlabs.example/plan).");
   for (const next of [agents, [await daily('A', 'service-unavailable'), await daily('B', 'service-unavailable')]]) {
     assert.equal(renderIssue({ previousBody: stopped, branch: 'main', date: 'December 19, 2026', now: Date.parse('2026-12-19T20:00:00Z'), agents: next }), null);
   }

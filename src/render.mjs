@@ -53,15 +53,24 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
   // Compare complete, normalized URLs so a different path or query stays intact.
   if (url) message = message.replace(/https:\/\/\S+/gi, candidate => {
     for (let end = candidate.length; end > 0; end--) {
-      if (httpsUrl(candidate.slice(0, end)) === url) return candidate.slice(end);
+      if (httpsUrl(candidate.slice(0, end)) === url) return '\uE000' + candidate.slice(end);
       // Try without prose delimiters, preserving parentheses inside the URL.
       if (!/[.,;!?:)\]}>"']/.test(candidate[end - 1])) break;
     }
     return candidate;
-  }).trim();
+  });
+  // Drop what only carried the removed URL: a Markdown label or brackets around it, and a label such as "Choose a plan:" or "at" before it.
+  if (url) message = message
+    .replace(/\[[^\]\n]*\]\(\uE000\)/g, '\uE000')
+    .replace(/[(<]\uE000[)>]/g, '\uE000')
+    .replace(/(?:\s+at|(?:^|(?<=[.!?]))\s*[A-Z][\w ]{0,40}:)\s*\uE000/g, '\uE000')
+    .replace(/\s*\uE000/g, '')
+    .replace(/\.(?:\s*\.)+/g, '.')
+    .replace(/^[\s.,;:!?]+$/, '')
+    .trim();
   let text = prefix + toInertText(message);
   // Encode Markdown/HTML delimiters so a valid URL cannot inject another link.
-  if (url) text += copy.planLink(url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
+  if (url) text += (message ? copy.planLink : (link => copy.planLink(link).trimStart()))(url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
   return text;
 }
 export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok'), limit = MAX_BODY_CHARS }) {

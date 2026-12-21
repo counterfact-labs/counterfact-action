@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import { cl
 import { renderIssue } from '../src/issue.mjs';
 export async function report(name,label='Counterfact skill'){const f=await fixture(name);return {name:label,outcome:classify({...f,stdout:typeof f.stdout==='string'?f.stdout:JSON.stringify(f.stdout)}),staleBaseline:null};}
 const comment=agents=>renderComment({shortSha:'abc1234',branch:'main',agents});
-const planLink = ' To keep checking, [choose a plan](https://app.counterfactlabs.example/plan).';
+const planLink = ' [Choose a plan](https://app.counterfactlabs.example/plan).';
 for (const oncePerPeriod of [true, false]) for (const kind of ['issue', 'requested reply']) {
   const renderRefusal = agents => kind === 'issue'
     ? renderIssue({ previousBody: null, branch: 'main', date: 'December 18, 2026', agents, oncePerPeriod })
@@ -22,7 +22,7 @@ for (const oncePerPeriod of [true, false]) for (const kind of ['issue', 'request
     const agent = await report('out-of-runs');
     agent.outcome.planUrl = 'https://console.example/plan(foo)<bar>?q="quote\'&next=\\path';
     const body = renderRefusal([agent]);
-    assert.ok(body.includes('[choose a plan](https://console.example/plan%28foo%29%3Cbar%3E?q=%22quote%27&next=%5Cpath)'));
+    assert.ok(body.includes('[Choose a plan](https://console.example/plan%28foo%29%3Cbar%3E?q=%22quote%27&next=%5Cpath)'));
     assert.equal((body.match(/\]\(/g) ?? []).length, 1);
   });
 }
@@ -38,13 +38,13 @@ for (const kind of ['issue', 'requested reply']) test(`${kind}: a plan URL in th
 });
 for (const rawUrl of ['https://console.example', 'https://CONSOLE.example/', 'https://console.example/.']) test(`a normalized plan URL replaces its plain server copy: ${rawUrl}`, () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message: `This allowance is exhausted. ${rawUrl}`, planUrl: rawUrl } }) });
-  assert.equal(renderNotChecked(outcome, 'Skipped: '), 'Skipped: this allowance is exhausted. To keep checking, [choose a plan](https://console.example/).');
+  assert.equal(renderNotChecked(outcome, 'Skipped: '), 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/).');
 });
 for (const otherUrl of ['https://console.example/plans/help', 'https://console.example/plan?help=true']) test(`a distinct message URL stays intact: ${otherUrl}`, () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message: `This allowance is exhausted. Help: ${otherUrl}`, planUrl: 'https://console.example/plan' } }) });
   const body = renderNotChecked(outcome, 'Skipped: ');
   assert.ok(body.includes(otherUrl.replace('://', ':\u2060//')));
-  assert.ok(body.includes('[choose a plan](https://console.example/plan)'));
+  assert.ok(body.includes('[Choose a plan](https://console.example/plan)'));
 });
 test('a plan URL followed by sentence punctuation has no inert duplicate', () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message: 'This allowance is exhausted. Choose a plan at https://CONSOLE.example/plan. Runs resume tomorrow.', planUrl: 'https://console.example/plan' } }) });
@@ -54,10 +54,10 @@ test('a plan URL followed by sentence punctuation has no inert duplicate', () =>
   assert.match(body, /Runs resume tomorrow\./);
 });
 for (const [message, planUrl, link] of [
-  ['(https://console.example/plan).', 'https://console.example/plan', '[choose a plan](https://console.example/plan)'],
-  ['<https://console.example/plan>.', 'https://console.example/plan', '[choose a plan](https://console.example/plan)'],
-  ['[choose a plan](https://console.example/plan).', 'https://console.example/plan', '[choose a plan](https://console.example/plan)'],
-  ['(https://console.example/plan(foo)).', 'https://console.example/plan(foo)', '[choose a plan](https://console.example/plan%28foo%29)'],
+  ['(https://console.example/plan).', 'https://console.example/plan', '[Choose a plan](https://console.example/plan)'],
+  ['<https://console.example/plan>.', 'https://console.example/plan', '[Choose a plan](https://console.example/plan)'],
+  ['[Choose a plan](https://console.example/plan).', 'https://console.example/plan', '[Choose a plan](https://console.example/plan)'],
+  ['(https://console.example/plan(foo)).', 'https://console.example/plan(foo)', '[Choose a plan](https://console.example/plan%28foo%29)'],
 ]) test(`a wrapped plan URL has no inert duplicate: ${message}`, () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message: 'This allowance is exhausted. ' + message, planUrl } }) });
   const body = renderNotChecked(outcome, 'Skipped: ');
@@ -140,4 +140,15 @@ test('a partly checked PR names the refused agents beside the notice', async () 
 test('a PR with an outage names refused agents under their own headings', async () => {
   const body = comment([await report('service-unavailable', 'A'), await report('out-of-runs', 'B')]);
   assert.match(body, /### A\n\nCounterfact was unavailable; this pull request was not checked\.\n\n### B\n\n/);
+});
+for (const [message, expected] of [
+  ["This account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan. Choose a plan: https://console.example/plan",
+    "Skipped: this account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan. [Choose a plan](https://console.example/plan)."],
+  ['This allowance is exhausted. (https://console.example/plan).', 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/plan).'],
+  ['This allowance is exhausted. <https://console.example/plan>.', 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/plan).'],
+  ['This allowance is exhausted. [choose a plan](https://console.example/plan).', 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/plan).'],
+  ['This allowance is exhausted. Choose a plan at https://console.example/plan. Runs resume tomorrow.', 'Skipped: this allowance is exhausted. Choose a plan. Runs resume tomorrow. [Choose a plan](https://console.example/plan).'],
+]) test(`the removed plan URL leaves no empty label or delimiters: ${message.slice(-60)}`, () => {
+  const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message, planUrl: 'https://console.example/plan' } }) });
+  assert.equal(renderNotChecked(outcome, 'Skipped: '), expected);
 });

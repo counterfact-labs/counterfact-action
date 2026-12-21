@@ -17,7 +17,7 @@ Shared by the comment and the issue:
 | `dailyRunLimit` | `the account has used today's Counterfact run.` (legacy reason with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
 | `legacyDailyLimit` | `the account's daily Counterfact limit was reached.` (legacy reason for `beta_daily_limit` with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
 | `runsResume` | ` Runs are available again on {resetTime} Pacific.` (with known `resetsAt`, in legacy output or the default fallback; server messages own their reset sentence) | Approved template; changed default use is approved below |
-| `planLink` | ` To keep checking, [choose a plan]({planUrl}).` (in every mode, with a validated https `planUrl`; each plan URL is linked once per comment) | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| `planLink` | ` [Choose a plan]({planUrl}).` (in every mode, with a validated https `planUrl`; each plan URL is linked once per comment) | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 
 Pull request comment:
 
@@ -374,7 +374,7 @@ Runtime wording and presentation (pull request fallbacks use `This check didn't 
 | Workflow warning | `Counterfact did not check {agentName}: {reason}` with the lowercase server opening and reset sentence, without `See plans:` | Approved 2026-12-21 (Claude, by principle) |
 | Partly checked PR, including repeats | Refused agents retain `### {agentName}` immediately before the allowance sentence whenever another agent is shown, including an agent with an outage | Approved 2026-12-21 (Claude, by principle) |
 | Removed candidate repeat text | `This agent was not checked.` | Withdrawn; no longer shipped, no approval claimed |
-| Plan links in all refusal notices | Append ` To keep checking, [choose a plan]({planUrl}).` for a validated https `planUrl` in every mode; omit duplicate plain URL text and link each plan URL once per comment | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| Plan links in all refusal notices | Append ` [Choose a plan]({planUrl}).` for a validated https `planUrl` in every mode; omit duplicate plain URL text and link each plan URL once per comment | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | Fully refused PR, checked-commit removal | Omit ``Counterfact checked commit `{shortSha}`.``; retained when any agent has results or the switch is off | Approved 2026-12-21 (Claude, by principle) |
 | Fully refused PR, heading removal | Omit `### {agentName}` for refused agents; retained whenever another agent is shown or with the switch off | Approved 2026-12-21 (Claude, by principle) |
 
@@ -413,7 +413,7 @@ Status: **Approved 2026-12-21 (Claude, under the December 18, 2026 wording deleg
 
 | ID or location | Exact text | Status |
 |---|---|---|
-| `planLink` | ` To keep checking, [choose a plan]({planUrl}).` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| `planLink` | ` [Choose a plan]({planUrl}).` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | R6, Free runs | `It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | R6, shared Free runs | `The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | R8, first check | `Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |

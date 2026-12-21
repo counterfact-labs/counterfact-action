@@ -31,7 +31,7 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   runsResume: (resetTime) => ` Runs are available again on ${resetTime} Pacific.`,
   // Approved (Claude, under the December 18, 2026 wording delegation).
-  planLink: (planUrl) => ` To keep checking, [choose a plan](${planUrl}).`,
+  planLink: (planUrl) => ` [Choose a plan](${planUrl}).`,
   // Approved (Spec sentences retain their approved wording).
   marker: "<!-- counterfact-action -->",
   // Approved (Spec sentences retain their approved wording).
