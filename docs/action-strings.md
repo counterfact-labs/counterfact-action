@@ -107,7 +107,7 @@ The tables identify each approved item in the exact snapshots below. Batch 2's f
 | A7 | kind output description | Approved |
 | A8 | pull-request output description | Approved |
 | A9 | workflow_dispatch input description | Approved |
-| A10 | Workflow cron comment: 14:23 UTC, 6:23 AM Pacific in winter, 7:23 AM in summer | Approved |
+| A10 | Workflow cron comment: 10:23 UTC, 2:23 AM Pacific in winter, 3:23 AM in summer | Approved |
 | M1 | Marketplace name: Counterfact; fallback: Counterfact Agent Check | Approved |
 | R1 | README headings | Approved |
 | R2 | Introduction | Approved |
@@ -222,7 +222,7 @@ Add `.github/workflows/counterfact.yml`:
 name: Counterfact
 on:
   schedule:
-    - cron: "23 14 * * *"   # once a day at 14:23 UTC (6:23 AM Pacific in winter, 7:23 AM in summer)
+    - cron: "23 10 * * *"   # once a day at 10:23 UTC (2:23 AM Pacific in winter, 3:23 AM in summer)
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -268,7 +268,7 @@ Keep both jobs, and do not add a checkout step. The gate job accepts or rejects 
 
 ## Daily checks
 
-The workflow starts at 14:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. A check where no agent changed uses no run. When no runs are left, the remaining agents wait for a later daily check.
+The workflow starts at 10:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. A check where no agent changed uses no run. When no runs are left, the remaining agents wait for a later daily check.
 
 The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or no runs are left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below. If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period. Removing an agent from `counterfact.yml` removes its section.
 
