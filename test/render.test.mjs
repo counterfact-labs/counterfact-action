@@ -27,9 +27,10 @@ for (const ifLeft of [undefined, null, '']) test(`an absent or empty consequence
   assert.equal(renderFindings([{ title: 'A rule is missing.', file: 'a.md', line: null, ifLeft }]).text,
     'A rule is missing.\\\n`a.md`');
 });
-test('a non-null empty file still gets a location, and line zero is retained', () => {
-  assert.equal(renderFindings([{ title: 'A rule is missing.', file: '', line: 0 }]).text,
-    'A rule is missing.\\\n``, line 0');
+test('an empty file path adds no location line, and line zero is retained', () => {
+  assert.equal(renderFindings([{ title: 'A rule is missing.', file: '', line: 0 }]).text, 'A rule is missing.');
+  assert.equal(renderFindings([{ title: 'A rule is missing.', file: 'a.md', line: 0 }]).text,
+    'A rule is missing.\\\n`a.md`, line 0');
 });
 test('finding titles, paths, consequences, and multiline reasons remain inert', () => {
   assert.equal(renderFindings([{
