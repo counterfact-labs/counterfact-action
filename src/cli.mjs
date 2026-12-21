@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn as childSpawn } from 'node:child_process';
 import { copy } from './copy.mjs';
+import { classifyRefusal } from './refusal.mjs';
 // One exact version per Action release, so a new CLI publication reaches no repository until the Action is released.
 export const CLI_VERSION = '0.4.2';
 export const CLI_PACKAGE = `@counterfact-labs/cli@${CLI_VERSION}`;
@@ -77,7 +78,7 @@ export function classify({ exitCode, stdout, timedOut = false }) {
   try { json = JSON.parse(stdout.trim().split(/\r?\n/).at(-1)); } catch { return unreadable(); }
   if (!json || json.schemaVersion !== SCHEMA_VERSION) return unreadable();
   const error = json.error;
-  if (error?.class === 'out_of_runs' || exitCode === 4) return { kind: 'out_of_runs', code: error?.code ?? 'runs_exhausted', message: error?.message ?? copy.unreadableOutput, resetsAt: typeof error?.resetsAt === 'string' && Number.isFinite(Date.parse(error.resetsAt)) ? error.resetsAt : null, planUrl: httpsUrl(error?.planUrl) };
+  if (error?.class === 'out_of_runs' || exitCode === 4) return classifyRefusal({ ...error, planUrl: httpsUrl(error?.planUrl) });
   if (exitCode === 0 && json.status === 'done' && error === null) {
     if (!json.ci || !comparisons.includes(json.ci.comparison) || !validFindings(json.findings)) return unreadable(false);
     const compared = json.ci.comparison === 'compared';

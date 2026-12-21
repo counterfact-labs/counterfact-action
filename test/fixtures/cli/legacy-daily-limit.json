@@ -1,5 +1,5 @@
 {
-  "source": "contract: ci-cli-and-server plan ff346650, JSON contract",
+  "source": "legacy beta daily-limit fallback",
   "exitCode": 4,
   "stdout": {
     "schemaVersion": 1,
@@ -11,7 +11,7 @@
     "error": {
       "class": "out_of_runs",
       "code": "beta_daily_limit",
-      "message": "beta_daily_limit",
+      "message": "the account's daily Counterfact limit was reached.",
       "resetsAt": null,
       "planUrl": null
     }

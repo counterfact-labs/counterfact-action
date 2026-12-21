@@ -2,7 +2,7 @@
 
 Status: **Approved** (December 18). Sources: December 18 Action plan, wording-approval-2026-12-18.md (Approvals), and wording-approval-2026-12-18-batch2.md (final text and Lead's decisions).
 
-Every runtime string, metadata description, README paragraph, heading, and workflow comment below is **Approved**. `{…}` are placeholders; agent names, titles, and explanations are user or model content and are rendered through `toInertText`. Finding titles are the console's display titles (`findingPresentation({ title, headline, ifLeft }).displayTitle`), supplied by the CLI. Dates and times are Pacific (`America/Los_Angeles`): `{date}` is like `December 18, 2026`, and `{resetTime}` is `{Month D} at {time}`, like `January 1 at 12:00 AM`. All entries live in `src/copy.mjs` under the IDs below.
+The December 18 and December 19 approvals apply only to entries explicitly marked **Approved** below. The snapshots record that earlier wording. The December 21 once-per-period section has its own approval record below, under Arya's December 18 delegation to Claude. `{…}` are placeholders; agent names, titles, and explanations are user or model content and are rendered through `toInertText`. Finding titles are the console's display titles (`findingPresentation({ title, headline, ifLeft }).displayTitle`), supplied by the CLI. Dates and times are Pacific (`America/Los_Angeles`): `{date}` is like `December 18, 2026`, and `{resetTime}` is `{Month D} at {time}`, like `January 1 at 12:00 AM`. All entries live in `src/copy.mjs` under the IDs below.
 
 Shared by the comment and the issue:
 
@@ -13,11 +13,11 @@ Shared by the comment and the issue:
 | `explanationSummary` | `<details><summary>Explanation</summary>` … `</details>` | Approved |
 | `findingsHeading` | `**Findings**` | Approved |
 | `omittedExplanations` | `{n} more explanation was left out because this text reached GitHub's size limit.` / `{n} more explanations were left out …` | Approved |
-| `runsExhausted` | `the account has used all its Counterfact runs for this period.` (same wording as the CLI's fallback string) | Approved |
-| `dailyRunLimit` | `the account has used today's Counterfact run.` (same wording as the CLI's fallback string) | Approved |
-| `legacyDailyLimit` | `the account's daily Counterfact limit was reached.` (for `beta_daily_limit`; from the spec 7 item 1 sentence) | Approved |
-| `runsResume` | ` Runs are available again on {resetTime} Pacific.` (only when `resetsAt` is known) | Approved |
-| `planLink` | ` The account owner can upgrade on the [plan page]({planUrl}).` (only when `planUrl` is an https URL; the only link anywhere) | Approved |
+| `runsExhausted` | `the account has used all its Counterfact runs for this period.` (legacy reason with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
+| `dailyRunLimit` | `the account has used today's Counterfact run.` (legacy reason with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
+| `legacyDailyLimit` | `the account's daily Counterfact limit was reached.` (legacy reason for `beta_daily_limit` with the switch off; also the fallback when the default mode has no server message) | Approved template; changed default use is approved below |
+| `runsResume` | ` Runs are available again on {resetTime} Pacific.` (with known `resetsAt`, in legacy output or the default fallback; server messages own their reset sentence) | Approved template; changed default use is approved below |
+| `planLink` | ` The account owner can upgrade on the [plan page]({planUrl}).` (legacy output only, with `CF_ACTION_RUNOUT_ONCE=false` and an https `planUrl`) | Approved |
 
 Pull request comment:
 
@@ -32,7 +32,7 @@ Pull request comment:
 | `noBaseline` | `` `{branch}` has no recorded Counterfact check for this agent yet, so this list shows every finding in this pull request's version of the agent's files. `` | Approved |
 | `staleBaseline` | ``This comparison uses the findings recorded for `{branch}` at commit `{shortSha}`. The agent's files on `{branch}` changed after that commit, so some findings listed as new or fixed may come from those later changes.`` | Approved |
 | `unavailable` | `Counterfact was unavailable; this pull request was not checked.` | Approved |
-| `prNotChecked` | `This pull request was not checked: ` followed by `runsExhausted`, `dailyRunLimit`, or `legacyDailyLimit`, then `runsResume` and `planLink` when known | Approved (replaces the spec 7 item 1 sentence, which named the beta daily limit) |
+| `prNotChecked` | `This pull request was not checked: ` with `CF_ACTION_RUNOUT_ONCE=false`, followed by `runsExhausted`, `dailyRunLimit`, or `legacyDailyLimit`, then `runsResume` and `planLink` when known | Approved (replaces the spec 7 item 1 sentence, which named the beta daily limit) |
 | `notChanged` | ``This pull request does not change the agent files listed in counterfact.yml, so commit `{shortSha}` was not checked.`` | Approved |
 | `fork` | `Counterfact does not check pull requests from forks yet.` (comment and notice) | Approved (spec: "a notice that fork pull requests are not checked yet") |
 
@@ -48,8 +48,8 @@ Daily issue:
 | `noFindings` | `No problems found in the agent's files.` | Approved |
 | `unchangedNoSection` | ``The agent's files have not changed since the check recorded at commit `{shortSha}` on {date}. That check's findings are not listed here because this issue was created after it.`` | Approved |
 | `dailyUnavailable` | `The daily check on {date} could not run because Counterfact was unavailable.` | Approved |
-| `dailyNotChecked` | `The daily check on {date} did not run: ` followed by the same reason, `runsResume`, and `planLink` as `prNotChecked` | Approved |
-| `lastCheckNote` | ` The findings below are from the last check that ran.` (appended to the two lines above) | Approved |
+| `dailyNotChecked` | `The daily check on {date} did not run: ` with `CF_ACTION_RUNOUT_ONCE=false`, followed by the same reason, `runsResume`, and `planLink` as `prNotChecked`; default daily-limit output uses the server explanation and no plan link | Approved template; changed default use is approved below |
+| `lastCheckNote` | ` The findings below are from the last check that ran.` (appended to the two lines above) | Approved template; changed default use is approved below |
 
 Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 
@@ -77,7 +77,7 @@ Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 | `issuePermission` | error | `Counterfact could not update its issue because the workflow's token lacks permission. Add issues: write under permissions in the workflow file.` | Approved |
 | `failOnNew` | error | `This pull request adds {n} new Counterfact finding, and fail-on-new is true.` / `… adds {n} new Counterfact findings, …` | Approved |
 | `unavailableWarning` | warning | `Counterfact was unavailable, so {agentName} was not checked: {cliMessage}` | Approved |
-| `outOfRunsWarning` | warning | `Counterfact did not check {agentName}: {cliMessage}` | Approved |
+| `outOfRunsWarning` | warning | `Counterfact did not check {agentName}: {cliMessage}` | Approved template; changed default reason is approved below |
 | `unexpected` | warning | `The Counterfact Action stopped unexpectedly, so nothing was checked: {message}` | Approved |
 | `commentFailed` | warning | `Counterfact checked this pull request but could not post its comment: {message}` | Approved |
 | `issueFailed` | warning | `Counterfact checked {branch} but could not update its issue: {message}` | Approved |
@@ -339,3 +339,64 @@ These strings and README changes were added after the CI review and approved on 
 | R11 | Issue updates, added sentences | `The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later.` | Approved |
 | R14 | Gate and concurrency behavior, replaced sentences | `Daily checks share one concurrency group, so a daily check waits for a running one to finish instead of overlapping or cancelling it. When several daily checks wait, GitHub keeps only the newest.` | Approved |
 | Workflow | Daily concurrency group | `counterfact-${{ needs.gate.outputs.kind }}-${{ needs.gate.outputs.pull-request \|\| 'default-branch' }}`, with `cancel-in-progress` true only for pull requests | Approved |
+
+## Once-per-period allowance notices (December 21)
+
+Status: **Approved 2026-12-21 (Claude, by principle)**. Claude approves this wording under Arya's December 18 delegation. The nightly sentence follows Arya's runout brief, and pull request replies use `This check didn't run: ` followed by the same server sentence. This approval covers the fallbacks, daily-limit notices, previous-findings suffix, workflow warning, presentation changes, README sentences, and off switch below, with the allowance-only reopening fix applied.
+
+The server owns its explanation and reset sentence. The Action lowercases a leading `This` or `The`, removes an older server's trailing `See plans:` URL, and renders the remaining text inert. Without a usable server message, it uses the existing fallback and adds the Pacific reset sentence only when `resetsAt` is known. Release the console's full reset wording before the Action to avoid the older server's shorter date.
+
+With the default setting, an allowance notice takes priority over an outage line, including when different agents have different failures. Keeping that notice avoids new dated outage text on subsequent nights. With `CF_ACTION_RUNOUT_ONCE=false`, mixed failures show both the outage line and the legacy refusal line, in that order.
+
+A fully refused repeat leaves the existing pull request reply alone. A repeat with checked results updates that same reply and retains the allowance reason and reset sentence beside the refused agents. It creates no second reply. The earlier candidate sentence `This agent was not checked.` has been removed.
+
+Runtime wording and presentation (pull request fallbacks use `This check didn't run: ` with the same reason and reset sentence):
+
+| Item | Exact text or change | Status |
+|---|---|---|
+| Nightly allowance template (`tonightNotChecked`) | `Tonight's check didn't run: {server message}` | Approved 2026-12-21 (Claude, by principle) |
+| Pull request allowance template (`requestedNotChecked`) | `This check didn't run: {server message}` | Approved 2026-12-21 (Claude, by principle) |
+| Current nightly server example | `Tonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific.` | Approved 2026-12-21 (Claude, by principle) |
+| Current pull request server example | `This check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific.` | Approved 2026-12-21 (Claude, by principle) |
+| Older nightly server example | `Tonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on Jan 1.` | Approved 2026-12-21 (Claude, by principle) |
+| Monthly fallback without reset | `Tonight's check didn't run: the account has used all its Counterfact runs for this period.` | Approved 2026-12-21 (Claude, by principle) |
+| Monthly fallback with reset | `Tonight's check didn't run: the account has used all its Counterfact runs for this period. Runs are available again on {resetTime} Pacific.` | Approved 2026-12-21 (Claude, by principle) |
+| Daily-limit server example | `The daily check on {date} did not run: this account has used today's run, and the Free plan includes 1 run a day. Runs are available again on {resetTime} Pacific.` | Approved 2026-12-21 (Claude, by principle) |
+| Daily-limit fallback | `The daily check on {date} did not run: the account has used today's Counterfact run.` followed by `runsResume` when known | Approved 2026-12-21 (Claude, by principle) |
+| Older daily-limit fallback | `The daily check on {date} did not run: the account's daily Counterfact limit was reached.` followed by `runsResume` when known | Approved 2026-12-21 (Claude, by principle) |
+| Previous findings suffix | ` The findings below are from the last check that ran.` only when prior agent sections exist for default allowance notices | Approved 2026-12-21 (Claude, by principle) |
+| Workflow warning | `Counterfact did not check {agentName}: {reason}` with the lowercase server opening and reset sentence, without `See plans:` | Approved 2026-12-21 (Claude, by principle) |
+| Partly checked PR, including repeats | Refused agents retain `### {agentName}` immediately before the allowance sentence whenever another agent is shown, including an agent with an outage | Approved 2026-12-21 (Claude, by principle) |
+| Removed candidate repeat text | `This agent was not checked.` | Withdrawn; no longer shipped, no approval claimed |
+| Plan-link removal in default notices | Remove ` The account owner can upgrade on the [plan page]({planUrl}).` from both notice types; retained with the switch off | Approved 2026-12-21 (Claude, by principle) |
+| Fully refused PR, checked-commit removal | Omit ``Counterfact checked commit `{shortSha}`.``; retained when any agent has results or the switch is off | Approved 2026-12-21 (Claude, by principle) |
+| Fully refused PR, heading removal | Omit `### {agentName}` for refused agents; retained whenever another agent is shown or with the switch off | Approved 2026-12-21 (Claude, by principle) |
+
+README sentences and removals:
+
+| Location | Exact sentence or removal | Status |
+|---|---|---|
+| Introduction | Counterfact keeps the default branch's latest findings in one issue titled **Counterfact: agent check**. | Approved 2026-12-21 (Claude, by principle) |
+| Introduction | Removed: opened only when there are findings | Approved 2026-12-21 (Claude, by principle) |
+| Introduction | Allowance notices use the server's explanation and reset sentence. | Approved 2026-12-21 (Claude, by principle) |
+| Introduction | Removed: The only external link is the link to the plan page, shown when the account has no runs left. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | When the account uses all its runs for a month or billing period, Counterfact posts one notice in this issue with the server's explanation and the reset time in Pacific time, when the server supplies it. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | It opens or reopens the issue for the first refusal in each period, even without findings. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | Later refusals and outages in the same period keep the notice in place while allowing agent sections to update. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | A successful daily check clears the notice. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | Closing the issue silences allowance notices until the next period. If Counterfact opened or reopened the issue only for an allowance notice, the first new findings reopen it. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | A daily-limit refusal adds a notice to an open issue at most once per Pacific day and opens no issue. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | Hidden markers in the issue body remember reported periods without extra storage. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | Old daily markers are removed. | Approved 2026-12-21 (Claude, by principle) |
+| Daily issue | If no reset time is available, notices use the Pacific month, or the Pacific day for a daily limit. | Approved 2026-12-21 (Claude, by principle) |
+| Pull requests | If a requested check is refused because the account has no runs left, Counterfact replies once per pull request per period with the reason and reset time. | Approved 2026-12-21 (Claude, by principle) |
+| Pull requests | Fully refused requests in that period leave the reply alone, including after new commits. | Approved 2026-12-21 (Claude, by principle) |
+| Pull requests | If some agents were checked, Counterfact updates the same reply with their results, names any refused agents, and keeps the allowance reason and reset sentence. | Approved 2026-12-21 (Claude, by principle) |
+| Pull requests | Hidden markers in the comment body preserve that history when a later check updates the reply. | Approved 2026-12-21 (Claude, by principle) |
+| Off switch | To restore the previous refusal behavior, set `CF_ACTION_RUNOUT_ONCE: 'false'` in the check job's `env`. | Approved 2026-12-21 (Claude, by principle) |
+| Off switch | Refusals then use the previous wording, update the existing reply on every request, and open or reopen daily issues only for findings. | Approved 2026-12-21 (Claude, by principle) |
+| Off switch | Remove the setting to enable once-per-period notices again. | Approved 2026-12-21 (Claude, by principle) |
+| Off switch | This setting is not passed to the CLI. | Approved 2026-12-21 (Claude, by principle) |
+| Outcomes | It reports the reason as a warning, including the reset sentence when supplied by the server, and the job succeeds. | Approved 2026-12-21 (Claude, by principle) |
