@@ -74,7 +74,7 @@ const PRIORITY_LABELS = [copy.priorityHigh, copy.priorityMedium, copy.priorityLo
 export function renderFindings(findings, budget = MAX_BODY_CHARS) {
   const parts = [...findings].sort((a, b) => priorityOf(a) - priorityOf(b)).map(finding => {
     const lines = [copy.findingLine(toInertText(finding.title).replaceAll('\n', ' '), PRIORITY_LABELS[priorityOf(finding)])];
-    if (finding.file != null) lines.push(copy.findingLocation(codeText(finding.file), finding.line));
+    if (finding.file) lines.push(copy.findingLocation(codeText(finding.file), finding.line));
     if (typeof finding.ifLeft === 'string' && finding.ifLeft.length) lines.push(copy.findingIfLeft(toInertText(finding.ifLeft).replaceAll('\n', ' ')));
     return lines.join('\\\n') + (finding.explanation == null ? '' : `\n\n${copy.explanationSummary}\n\n${toInertText(finding.explanation)}\n\n</details>`);
   });
