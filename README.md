@@ -6,6 +6,14 @@ Counterfact keeps the default branch's latest findings in one issue titled **Cou
 
 ## Setup
 
+### Before you start
+
+GitHub refuses a push that adds or changes a file under `.github/workflows` unless the token pushing it has the `workflow` scope. Run `gh auth status` before you start. If its token scopes do not include `workflow`, run `gh auth refresh -h github.com -s workflow` and approve the request in the browser. A fine-grained token needs the Workflows permission set to read and write. Pushing over SSH needs neither.
+
+GitHub Actions must be allowed to run in the repository. If the repository or its organization allows only selected actions, add `counterfact-labs/counterfact-action@*` to the allowed actions under Settings, Actions, General.
+
+A coding agent can do the setup. Ask it to check the `workflow` scope first and to give you the refresh command if the scope is missing, then to follow this section and open a pull request with the two files.
+
 Add `counterfact.yml` at the repository root:
 
 ```yaml
