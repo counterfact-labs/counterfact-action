@@ -38,6 +38,8 @@ export function parseConfig(text, workspace = process.cwd(), env = process.env) 
       keys(file, ['path', 'role'], `agent "${name}"`);
       const normalizedPath = path.posix.normalize(value);
       const normalized = picking ? normalizedPath.replace(/\/$/, '') : normalizedPath;
+      // A trailing slash can reduce `./` to the repository root, which is not an agent file or folder.
+      if (normalized === '.') fail(copy.configPath(value, name));
       if (normalized.length > MAX_PATH_LENGTH) fail(copy.configPathLength(name));
       let folder = false;
       if (picking) {

@@ -16,7 +16,7 @@ const cases = [
  ['duplicate names',text({version:1,agents:[...good.agents,...good.agents]}),/Two agents/],
 ];
 for (const [name,value] of [['empty',''],['newline','a\nb'],['control','a\u0000'],['separator','a\u2028b'],['long','a'.repeat(201)]]) cases.push([name,text({version:1,agents:[{...good.agents[0],name:value}]}),/name of 1 to 200/]);
-for (const path of ['/a','../a','x/../a','C:a','a\\b','','.']) cases.push([`path ${path}`,text({version:1,agents:[{name:'A',files:[{path,role:'prompt'}]}]}),/must be relative/]);
+for (const path of ['/a','../a','x/../a','C:a','a\\b','','.','./','././']) cases.push([`path ${path}`,text({version:1,agents:[{name:'A',files:[{path,role:'prompt'}]}]}),/must be relative/]);
 cases.push(['role',text({version:1,agents:[{name:'A',files:[{path:'a',role:'system'}]}]}),/role "system"/]);
 cases.push(['unknown file',text({version:1,agents:[{name:'A',files:[{path:'a',role:'prompt',x:1}]}]}),/unknown key "x"/]);
 cases.push(['duplicate path',text({version:1,agents:[{name:'A',files:[{path:'a',role:'prompt'},{path:'./a',role:'other'}]}]}),/lists a more than once/]);
