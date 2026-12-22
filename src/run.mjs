@@ -5,6 +5,7 @@ import { copy, pacificDate } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { loadConfig, assertFilesExist, ConfigError } from './config.mjs';
 import { changedAgents } from './changes.mjs';
+import { expandAgentFiles } from './expand.mjs';
 import { writeProposal, cliArgs, runCli, classify, cliEnvironment, CLI_VERSION } from './cli.mjs';
 import { withRetry } from './retry.mjs';
 import { renderComment, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
@@ -46,13 +47,19 @@ export async function run(deps) {
   try {
     if (target.mode === 'invalid') { annotate('error', target.error); return 1; }
     if (target.mode === 'pull_request' && target.skip === 'fork') { annotate('notice', copy.fork); return await comment(renderForkComment()); }
-    const { agents } = await loadConfig(env.GITHUB_WORKSPACE, readFile);
+    const { agents } = await loadConfig(env.GITHUB_WORKSPACE, readFile, env);
     const daily = target.mode === 'daily';
     const selected = daily ? agents : changedAgents(agents, await github.listPullFiles(target.number));
     if (!daily && !selected.length) { annotate('notice', copy.noAgentFiles); return await comment(renderNotChangedComment(target.headSha.slice(0, 7))); }
     assertFilesExist(selected, env.GITHUB_WORKSPACE, exists);
+    const proposals = [];
+    for (const [index, agent] of selected.entries()) {
+      const files = await expandAgentFiles(agent, env.GITHUB_WORKSPACE);
+      proposals.push({ files, path: await writeProposal(agent, index, tempDir, env.GITHUB_WORKSPACE, files) });
+    }
+    const hasFiles = proposals.some(proposal => proposal.files.length);
     let credential;
-    try { credential = await resolveCredential(env, { fetch: deps.fetch }); }
+    try { credential = hasFiles ? await resolveCredential(env, { fetch: deps.fetch }) : { status: 'empty', source: 'none' }; }
     catch (error) {
       if (error instanceof OidcPermissionError) { annotate('error', copy.idTokenPermission); return 1; }
       annotate('warning', copy.signInUnavailable(error.message)); return 0;
@@ -74,14 +81,15 @@ export async function run(deps) {
     const branch = daily ? target.branch : payload.repository.default_branch;
     const mode = daily ? { recordBaseline: branch } : { baseline: branch };
     const childEnv = cliEnvironment(credential.source === 'oidc' ? { ...env, CF_ACTION_TOKEN: credential.token } : env);
-    if (cli.resolve && !await resolveCli({ ...cli, tempDir, sleep }, childEnv)) { annotate('error', copy.cliUnavailable(CLI_VERSION)); return 1; }
+    if (hasFiles && cli.resolve && !await resolveCli({ ...cli, tempDir, sleep }, childEnv)) { annotate('error', copy.cliUnavailable(CLI_VERSION)); return 1; }
     const reports = [];
     let refused, refusedAt = null;
     for (const [index, agent] of selected.entries()) {
       const timeLimit = { kind: 'service', message: copy.runTimeLimit(agent.name), retryable: false };
       let outcome = refused, startedAt = refusedAt;
+      if (!proposals[index].files.length) { outcome = { kind: 'empty' }; startedAt = new Date(now()).toISOString(); }
       if (!outcome) {
-        const proposalPath = await writeProposal(agent, index, tempDir);
+        const proposalPath = proposals[index].path;
         outcome = await withRetry(async () => {
           const remaining = deadline - now();
           if (remaining <= 0) return timeLimit;
@@ -95,7 +103,8 @@ export async function run(deps) {
       if (outcome.kind === 'out_of_runs') { refused = outcome; refusedAt = startedAt; annotate('warning', copy.outOfRunsWarning(agent.name, oncePerPeriod ? outcome.message : outcome.legacyWarningMessage)); }
       if (outcome.kind === 'service') annotate('warning', outcome === timeLimit ? outcome.message : copy.unavailableWarning(agent.name, outcome.message));
       if (outcome.kind === 'input') annotate('error', copy.cliInputError(agent.name, outcome.message));
-      if (daily && outcome.kind === 'ok') {
+      if (outcome.kind === 'empty' || (outcome.kind === 'ok' && outcome.result.analyzedFiles?.length === 0)) annotate('notice', copy.agentNoFiles(agent.name));
+      else if (daily && outcome.kind === 'ok') {
         const notice = { recorded: copy.baselineRecorded, superseded: copy.baselineSuperseded, unchanged: (_branch, name) => copy.baselineUnchanged(name) }[outcome.result.comparison];
         if (notice) annotate('notice', notice(branch, agent.name));
       }
@@ -106,7 +115,7 @@ export async function run(deps) {
       try {
         const previous = await findIssue(github);
         const body = renderIssue({ previousBody: previous?.body ?? null, branch: redact(branch), date: pacificDate(new Date(now()).toISOString()), agents: redactTree(reports), now: now(), oncePerPeriod });
-        const clean = reports.every(r => r.outcome.kind === 'ok');
+        const clean = reports.every(r => r.outcome.kind === 'ok' || r.outcome.kind === 'empty');
         await publishIssue(github, { previous, body: body === null ? null : redact(body), clean, runsExhausted: refused?.runsExhausted ?? false, oncePerPeriod });
       } catch (error) {
         if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
@@ -126,7 +135,7 @@ export async function run(deps) {
         if (!comparison.complete || changedAgents([agent], comparison.files).length) report.staleBaseline = { commit };
       }
     }
-    const hasResults = reports.some(report => report.outcome.kind === 'ok');
+    const hasResults = reports.some(report => report.outcome.kind === 'ok' || report.outcome.kind === 'empty');
     // Add stored period markers before shortening the reply, so omissions are counted once.
     const commentOptions = { shortSha: target.headSha.slice(0, 7), branch: redact(branch), agents: redactTree(reports), oncePerPeriod, hasResults, limit: Infinity };
     const commentFailed = await comment(renderComment(commentOptions), oncePerPeriod && refused ? refusalMarker(refused, null, now()) : null, hasResults);

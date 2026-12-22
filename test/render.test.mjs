@@ -312,3 +312,92 @@ for (const [message, expected] of [
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message, planUrl: 'https://console.example/plan' } }) });
   assert.equal(renderNotChecked(outcome, 'Skipped: '), expected);
 });
+
+const filesBlock = '<details><summary>Files analyzed (3)</summary>\n\n' +
+  '`prompt.md`\n`tools.py`\n`config.json`\n\nNot analyzed:\n\n' +
+  '`big.md`: too large\n`key.env`: contains a secret\n\n</details>';
+const simpleComment = '<!-- counterfact-action -->\n\n## Counterfact\n\nCounterfact checked commit `abc1234`.\n\n### Fern\n\n';
+const withFiles = (comparison = 'compared') => ({ name: 'Fern', sha: 'abc1234', outcome: { kind: 'ok', result: {
+  comparison, findings: [], newFindings: [], fixedFindings: [], baseline: null,
+  analyzedFiles: ['prompt.md', 'tools.py', 'config.json'],
+  omittedFiles: [{ path: 'big.md', reason: 'too-large' }, { path: 'key.env', reason: 'secret' }],
+} } });
+
+test('a PR agent lists three analyzed and two omitted files after findings', () => {
+  assert.equal(comment([withFiles()]), simpleComment + "No new problems found in the agent's files.\n\n" + filesBlock);
+});
+
+test('an older PR result with neither file field renders no files block', () => {
+  const agent = withFiles();
+  delete agent.outcome.result.analyzedFiles;
+  delete agent.outcome.result.omittedFiles;
+  assert.equal(comment([agent]), simpleComment + "No new problems found in the agent's files.");
+});
+
+test('omission reasons use the approved wording and unknown reasons are unavailable', () => {
+  const agent = withFiles();
+  agent.outcome.result.analyzedFiles = ['prompt.md'];
+  agent.outcome.result.omittedFiles = [
+    { path: 'a.md', reason: 'not-part-of-agent' }, { path: 'b.md', reason: 'over-budget' },
+    { path: 'c.md', reason: 'unavailable' }, { path: 'd.md', reason: 'future-reason' },
+  ];
+  assert.equal(comment([agent]), simpleComment + "No new problems found in the agent's files.\n\n" +
+    '<details><summary>Files analyzed (1)</summary>\n\n`prompt.md`\n\nNot analyzed:\n\n' +
+    '`a.md`: not part of this agent\n`b.md`: over the size budget\n`c.md`: unavailable\n`d.md`: unavailable\n\n</details>');
+});
+
+test('absent analyzedFiles has no analyzed block and absent omittedFiles has no omission heading', () => {
+  const agent = withFiles();
+  delete agent.outcome.result.analyzedFiles;
+  assert.equal(comment([agent]), simpleComment + "No new problems found in the agent's files.\n\nNot analyzed:\n\n`big.md`: too large\n`key.env`: contains a secret");
+  agent.outcome.result.analyzedFiles = ['prompt.md'];
+  delete agent.outcome.result.omittedFiles;
+  assert.equal(comment([agent]), simpleComment + "No new problems found in the agent's files.\n\n" +
+    '<details><summary>Files analyzed (1)</summary>\n\n`prompt.md`\n\n</details>');
+});
+
+test('empty omittedFiles adds no omission heading', () => {
+  const agent = withFiles();
+  agent.outcome.result.omittedFiles = [];
+  assert.equal(comment([agent]), simpleComment + "No new problems found in the agent's files.\n\n" +
+    '<details><summary>Files analyzed (3)</summary>\n\n`prompt.md`\n`tools.py`\n`config.json`\n\n</details>');
+});
+
+test('reported file paths cannot inject mentions, headings, or HTML', () => {
+  const agent = withFiles();
+  agent.outcome.result.analyzedFiles = ['bad`\n@team.md', '<details>/prompt.md'];
+  agent.outcome.result.omittedFiles = [{ path: 'bad`\n@team.env', reason: 'secret' }];
+  assert.equal(comment([agent]), simpleComment + "No new problems found in the agent's files.\n\n" +
+    '<details><summary>Files analyzed (2)</summary>\n\n' +
+    "`bad' @\u2060team.md`\n`<details>/prompt.md`\n\nNot analyzed:\n\n`bad' @\u2060team.env`: contains a secret\n\n</details>");
+});
+
+test('the files block is dropped before any finding explanation under a size limit', () => {
+  const agent = withFiles();
+  agent.outcome.result.newFindings = [{ title: 'A rule is missing.', explanation: 'Keep this explanation.' }];
+  const expected = simpleComment + 'A rule is missing.\n\n<details><summary>Why</summary>\n\nKeep this explanation.\n\n</details>';
+  const withHeading = expected.replace('A rule is missing.', '**New in this pull request**\n\nA rule is missing.');
+  assert.equal(renderComment({ shortSha: 'abc1234', branch: 'main', agents: [agent], limit: withHeading.length }), withHeading);
+  assert.equal(fitToLimit([comment([agent])], withHeading.length), withHeading);
+});
+
+test('file-only omissions are dropped before finding explanations under a size limit', () => {
+  const agent = withFiles();
+  delete agent.outcome.result.analyzedFiles;
+  agent.outcome.result.newFindings = [{ title: 'A rule is missing.', explanation: 'Keep this explanation.' }];
+  const expected = simpleComment + '**New in this pull request**\n\nA rule is missing.\n\n<details><summary>Why</summary>\n\nKeep this explanation.\n\n</details>';
+  assert.equal(renderComment({ shortSha: 'abc1234', branch: 'main', agents: [agent], limit: expected.length }), expected);
+});
+
+test('no selected files reports no files to check and every unrelated folder file', () => {
+  const agent = withFiles();
+  agent.outcome.result.analyzedFiles = [];
+  agent.outcome.result.omittedFiles = [{ path: 'unrelated.md', reason: 'not-part-of-agent' }];
+  assert.equal(comment([agent]), simpleComment + 'This agent has no files to check.\n\n' +
+    '<details><summary>Files analyzed (0)</summary>\n\nNot analyzed:\n\n`unrelated.md`: not part of this agent\n\n</details>');
+});
+
+test('an empty agent and a refused agent each keep their own heading', async () => {
+  const body = comment([{ name: 'Empty', outcome: { kind: 'empty' } }, await report('out-of-runs', 'Refused')]);
+  assert.match(body, /### Empty\n\nThis agent has no files to check\.\n\n### Refused\n\nThis check didn't run:/);
+});

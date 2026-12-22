@@ -130,3 +130,39 @@ test('a daily limit cannot displace a current monthly allowance notice', async (
   const body = render([await daily('A', 'daily-run-limit')], stopped);
   assert.match(body ?? stopped, /Tonight's check didn't run: this account has used its 3 runs for this month/);
 });
+
+const fileSection = '<details><summary>Files analyzed (3)</summary>\n\n' +
+  '`prompt.md`\n`tools.py`\n`config.json`\n\nNot analyzed:\n\n' +
+  '`big.md`: too large\n`key.env`: contains a secret\n\n</details>';
+const issuePrefix = '<!-- counterfact-action:issue -->\n\nCounterfact checks `main` once a day when an agent\'s files have changed. This issue lists the latest findings for each agent in counterfact.yml.\n\n<!-- counterfact-agent:QQ -->\n';
+const cleanSection = '### A\n\nCounterfact checked commit `abc1234` on December 18, 2026.\n\nNo problems found in the agent\'s files.';
+const issueEnd = '\n<!-- /counterfact-agent -->';
+function fileLists(agent) {
+  Object.assign(agent.outcome.result, { analyzedFiles: ['prompt.md', 'tools.py', 'config.json'],
+    omittedFiles: [{ path: 'big.md', reason: 'too-large' }, { path: 'key.env', reason: 'secret' }] });
+  return agent;
+}
+test('a daily agent lists three analyzed and two omitted files after findings', async () => {
+  const agent = fileLists(await daily('A', 'daily-recorded-clean'));
+  assert.equal(render([agent]), issuePrefix + cleanSection + '\n\n' + fileSection + issueEnd);
+});
+test('an older daily result has no files block', async () => {
+  assert.equal(render([await daily('A', 'daily-recorded-clean')]), issuePrefix + cleanSection + issueEnd);
+});
+test('daily issue trimming drops the files block before finding explanations', async () => {
+  const agent = fileLists(await daily('A', 'daily-recorded-clean'));
+  agent.outcome.result.findings = [{ title: 'A rule is missing.', explanation: 'Keep this explanation.' }];
+  agent.outcome.result.analyzedFiles = ['x'.repeat(60_000)];
+  assert.equal(render([agent]), issuePrefix + cleanSection.replace("No problems found in the agent's files.",
+    '**Findings**\n\nA rule is missing.\n\n<details><summary>Why</summary>\n\nKeep this explanation.\n\n</details>') + issueEnd);
+});
+test('unchanged daily sections preserve the previous file lists', async () => {
+  const previous = render([fileLists(await daily('A', 'daily-recorded-clean'))]);
+  assert.equal(render([await daily('A', 'daily-unchanged')], previous), null);
+});
+test('an empty selection reports no files to check in the daily issue', async () => {
+  const agent = await daily('A', 'daily-recorded-clean');
+  Object.assign(agent.outcome.result, { analyzedFiles: [], omittedFiles: [{ path: 'unrelated.md', reason: 'not-part-of-agent' }] });
+  assert.equal(render([agent]), issuePrefix + cleanSection.replace("No problems found in the agent's files.", 'This agent has no files to check.') +
+    '\n\n<details><summary>Files analyzed (0)</summary>\n\nNot analyzed:\n\n`unrelated.md`: not part of this agent\n\n</details>' + issueEnd);
+});

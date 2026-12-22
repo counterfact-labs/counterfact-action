@@ -20,6 +20,24 @@ export const copy = Object.freeze({
   agentHeading: (agentName) => `### ${agentName}`,
   // Approved (Claude, under the December 18, 2026 wording delegation).
   explanationSummary: "<details><summary>Why</summary>",
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  filesAnalyzedSummary: n => `<details><summary>Files analyzed (${n})</summary>`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  notAnalyzedHeading: 'Not analyzed:',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  fileTooLarge: 'too large',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  fileSecret: 'contains a secret',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  fileNotPartOfAgent: 'not part of this agent',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  fileOverBudget: 'over the size budget',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  fileUnavailable: 'unavailable',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  noFilesToCheck: 'This agent has no files to check.',
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  agentNoFiles: name => `${name} has no files to check.`,
   // Approved (Spec sentences retain their approved wording).
   findingsHeading: "**Findings**",
   // Approved (Spec sentences retain their approved wording).
@@ -79,7 +97,11 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   configDuplicateName: (name) => `Two agents in counterfact.yml are named "${name}". Give each agent a different name.`,
   // Approved (Spec sentences retain their approved wording).
-  configFileCount: (name, n) => `Agent "${name}" in counterfact.yml lists ${n} files. An agent can list 1 to 5 files.`,
+  configLegacyFileCount: (name, n) => `Agent "${name}" in counterfact.yml lists ${n} files. An agent can list 1 to 5 files.`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  configFileCount: (name, n) => `Agent "${name}" in counterfact.yml lists ${n} files and folders. An agent can list 1 to 200 files and folders.`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  configExpandedFileCount: name => `Agent "${name}" in counterfact.yml expands to more than 200 files. List fewer files or a smaller folder.`,
   // Approved (Spec sentences retain their approved wording).
   configRole: (path, name, role) => `File ${path} of agent "${name}" has the role "${role}". Use prompt, tools, model-calling code, config, or other.`,
   // Approved (Spec sentences retain their approved wording).

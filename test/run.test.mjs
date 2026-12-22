@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import { writeFile,readFile,mkdir } from 'node:fs/promises';import { spawn } from 'node:child_process';import { join } from 'node:path';
+import test from 'node:test';import assert from 'node:assert/strict';import { writeFile,readFile,mkdir,symlink } from 'node:fs/promises';import { spawn } from 'node:child_process';import { join } from 'node:path';
 import { run } from '../src/run.mjs';import { createFakeGitHub } from './helpers/fake-github.mjs';import { fakeOptions,fixture } from './helpers/cli.mjs';import { renderIssue,parseSections } from '../src/issue.mjs';import { daily } from './helpers/outcomes.mjs';import { GitHubError } from '../src/github.mjs';
 async function setup({fixtures=['pr-new-and-fixed'],agents=1,mode='pull_request',github={},config,token='cf_secret_action',failOnNew='false'}={}){
  const o=await fakeOptions(fixtures);const workspace=join(o.cwd,'workspace');await mkdir(join(workspace,'skills/counterfact'),{recursive:true});await writeFile(join(workspace,'skills/counterfact/SKILL.md'),'prompt');await writeFile(join(workspace,'b.md'),'second prompt');
@@ -332,7 +332,7 @@ test('a CLI that cannot be installed fails the job loudly before any analysis', 
   assert.equal(resolves.length, 3);
   assert.equal(s.calls.length, 3);
   assert.deepEqual(s.sleeps, [15000, 30000]);
-  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.5 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.' }]);
+  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.8 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.' }]);
   assert.equal(s.gh.issues.length, 0);
 });
 
@@ -607,4 +607,92 @@ test('new daily findings after a clean closure clear the automatic closure marke
   await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
+});
+
+const folderConfig = JSON.stringify({ version: 1, agents: [{ name: 'A', files: [{ path: 'skills/counterfact' }] }] });
+test('a new file inside a listed folder selects the agent and the check skips links and excluded folders', async () => {
+  const s = await setup({ config: folderConfig, github: { pullFiles: ['skills/counterfact/new.md'] } });
+  await writeFile(join(s.workspace, 'skills/counterfact/new.md'), 'new');
+  for (const name of ['.git', 'node_modules']) {
+    await mkdir(join(s.workspace, 'skills/counterfact', name));
+    await writeFile(join(s.workspace, 'skills/counterfact', name, 'ignored'), 'ignored');
+  }
+  await symlink(join(s.workspace, 'b.md'), join(s.workspace, 'skills/counterfact/link.md'));
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual(JSON.parse(await readFile(join(s.deps.tempDir, 'counterfact-proposal-0.json'), 'utf8')), {
+    agentName: 'A', files: [
+      { path: 'skills/counterfact/SKILL.md', role: 'other', source: 'folder' },
+      { path: 'skills/counterfact/new.md', role: 'other', source: 'folder' },
+    ],
+  });
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+});
+
+test('an oversized folder fails before resolving or running the CLI', async () => {
+  const s = await setup({ mode: 'daily', config: folderConfig });
+  for (let i = 0; i < 200; i++) await writeFile(join(s.workspace, `skills/counterfact/${i}.md`), 'prompt');
+  s.deps.cli.resolve = [process.execPath, '-e', ''];
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'Agent "A" in counterfact.yml expands to more than 200 files. List fewer files or a smaller folder.' }]);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: unrelated folder files are reported without failing the job`, async () => {
+  const s = await setup({ mode, config: folderConfig });
+  const output = await fixture(mode === 'daily' ? 'daily-recorded-clean' : 'pr-no-baseline');
+  Object.assign(output.stdout, { findings: [], analyzedFiles: [], omittedFiles: [
+    { path: 'skills/counterfact/SKILL.md', reason: 'not-part-of-agent' },
+  ] });
+  const outputPath = join(s.deps.tempDir, 'unrelated.json');
+  await writeFile(outputPath, JSON.stringify(output));
+  s.deps.env.CF_FAKE_CLI_FIXTURES = outputPath;
+  if (mode === 'daily') s.gh.issues.push({ ...await oldIssue(), state: 'open' });
+  assert.equal(await run(s.deps), 0);
+  const body = mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body;
+  assert.match(body, /This agent has no files to check\./);
+  assert.match(body, /`skills\/counterfact\/SKILL.md`: not part of this agent/);
+});
+
+test('unrelated folder files are reported alongside analyzed named files', async () => {
+  const config = JSON.stringify({ version: 1, agents: [{ name: 'A', files: [{ path: 'b.md', role: 'prompt' }, { path: 'skills/counterfact' }] }] });
+  const s = await setup({ config });
+  const output = await fixture('pr-no-baseline');
+  Object.assign(output.stdout, { analyzedFiles: ['b.md'], omittedFiles: [{ path: 'skills/counterfact/SKILL.md', reason: 'not-part-of-agent' }] });
+  const outputPath = join(s.deps.tempDir, 'named-only.json');
+  await writeFile(outputPath, JSON.stringify(output));
+  s.deps.env.CF_FAKE_CLI_FIXTURES = outputPath;
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.comments[0].body, /Files analyzed \(1\)/);
+  assert.match(s.gh.comments[0].body, /`b.md`/);
+  assert.match(s.gh.comments[0].body, /`skills\/counterfact\/SKILL.md`: not part of this agent/);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: an empty listed folder reports no files without invoking the CLI`, async () => {
+  const config = JSON.stringify({ version: 1, agents: [{ name: 'A', files: [{ path: 'empty' }] }] });
+  const s = await setup({ mode, config, github: { pullFiles: ['empty/deleted.md'] } });
+  await mkdir(join(s.workspace, 'empty'));
+  if (mode === 'daily') s.gh.issues.push({ ...await oldIssue(), state: 'open' });
+  s.deps.cli.resolve = [process.execPath, '-e', ''];
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 0);
+  const body = mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body;
+  assert.match(body, /This agent has no files to check\./);
+  assert.ok(s.annotations.some(a => a.kind === 'notice' && a.message === 'A has no files to check.'));
+});
+
+test('a new empty-agent status updates a PR reply despite a repeated refusal for another agent', async () => {
+  const config = JSON.stringify({ version: 1, agents: [
+    { name: 'A', files: [{ path: 'empty' }] }, { name: 'B', files: [{ path: 'b.md', role: 'prompt' }] },
+  ] });
+  const s = await setup({ config, fixtures: ['out-of-runs'], github: { pullFiles: ['empty/active.md', 'b.md'] } });
+  await mkdir(join(s.workspace, 'empty'));
+  await writeFile(join(s.workspace, 'empty/active.md'), 'prompt');
+  assert.equal(await run(s.deps), 0);
+  const { rm } = await import('node:fs/promises');
+  await rm(join(s.workspace, 'empty/active.md'));
+  s.deps.target.headSha = 'def567890123';
+  assert.equal(await run(s.deps), 0);
+  assert.equal(commentWrites(s.gh).length, 2);
+  assert.match(s.gh.comments[0].body, /### A\n\nThis agent has no files to check\.\n\n### B\n\nThis check didn't run:/);
 });

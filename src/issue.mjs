@@ -1,6 +1,6 @@
 import { copy, pacificDate } from './copy.mjs';
 import { toInertText } from './inert.mjs';
-import { codeText, renderFindings, renderNotChecked, fitToLimit } from './render.mjs';
+import { codeText, renderFindings, renderFiles, renderNotChecked, fitToLimit } from './render.mjs';
 import { refusalMarker, refusalMarkers, currentDailyMarkers, currentRefusalNotice } from './refusal.mjs';
 export function parseSections(body) {
   const sections = new Map();
@@ -41,12 +41,16 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
   for (const agent of agents) {
     const { outcome } = agent;
     let section = previous.get(agent.name);
-    if (current.includes(agent) && outcome.kind === 'ok' && outcome.result.comparison === 'recorded') {
+    if (current.includes(agent) && outcome.kind === 'empty') {
       const started = validStart(agent.startedAt) ? `<!-- counterfact-started:${agent.startedAt} -->\n` : '';
-      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), date), outcome.result.findings.length ? copy.findingsHeading + '\n\n' + renderFindings(outcome.result.findings, Infinity).text : copy.noFindings].join('\n\n');
+      section = started + [copy.agentHeading(toInertText(agent.name)), copy.noFilesToCheck].join('\n\n');
+    } else if (current.includes(agent) && outcome.kind === 'ok' && outcome.result.comparison === 'recorded') {
+      const started = validStart(agent.startedAt) ? `<!-- counterfact-started:${agent.startedAt} -->\n` : '';
+      const findings = outcome.result.analyzedFiles?.length === 0 ? copy.noFilesToCheck : outcome.result.findings.length ? copy.findingsHeading + '\n\n' + renderFindings(outcome.result.findings, Infinity).text : copy.noFindings;
+      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), date), findings, renderFiles(outcome.result)].filter(Boolean).join('\n\n');
     } else if (!section && outcome.kind === 'ok' && outcome.result.comparison === 'unchanged') {
       const baseline = outcome.result.baseline;
-      section = [copy.agentHeading(toInertText(agent.name)), copy.unchangedNoSection(codeText(baseline?.commit?.slice(0, 7)), baseline?.recordedAt ? pacificDate(baseline.recordedAt) : date)].join('\n\n');
+      section = [copy.agentHeading(toInertText(agent.name)), copy.unchangedNoSection(codeText(baseline?.commit?.slice(0, 7)), baseline?.recordedAt ? pacificDate(baseline.recordedAt) : date), renderFiles(outcome.result)].filter(Boolean).join('\n\n');
     }
     if (section) parts.push(`${copy.sectionStart(Buffer.from(agent.name).toString('base64url'))}\n${section}\n${copy.sectionEnd}`);
   }

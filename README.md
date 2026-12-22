@@ -25,7 +25,11 @@ agents:
         role: prompt
 ```
 
-Give each agent a different name. Each agent can list 1 to 5 files, relative to the repository root, with the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Each path names one file, and glob patterns are not supported.
+Give each agent a different name. Each agent can list files and folders, relative to the repository root. A file needs one of the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`; a folder needs none. Counterfact analyzes the files in a folder that belong to the agent and lists any it left out. An agent can list 1 to 200 files and folders. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Glob patterns are not supported.
+
+Folder entries expand to at most 200 files per agent, including any named files. Expansion skips symbolic links, `.git`, and `node_modules`. A pull request selects an agent when it changes a named file or any path inside a listed folder. Set `CF_CI_FILE_PICKING=0` to restore file entries with the previous limit of 5 files per agent.
+
+Each agent's report includes a collapsed "Files analyzed" list when the CLI supplies it. The list also names files that were not analyzed and says why: too large, contains a secret, not part of this agent, over the size budget, or unavailable. Older CLI results without these lists add no file block. If no files remain, the report says that the agent has no files to check, and the job succeeds. When a report reaches GitHub's size limit, Counterfact drops file lists before finding explanations.
 
 The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day. The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.
 
