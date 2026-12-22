@@ -5,7 +5,7 @@ import { copy } from './copy.mjs';
 import { classifyRefusal } from './refusal.mjs';
 import { expandAgentFiles } from './expand.mjs';
 // One exact version per Action release, so a new CLI publication reaches no repository until the Action is released.
-export const CLI_VERSION = '0.4.8';
+export const CLI_VERSION = '0.4.9';
 export const CLI_PACKAGE = `@counterfact-labs/cli@${CLI_VERSION}`;
 // What npm, git, and the CLI need on a runner. Everything else, including every GitHub token, stays out.
 const RUNNER_NAMES = new Set([
