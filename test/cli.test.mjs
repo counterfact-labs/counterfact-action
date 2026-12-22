@@ -76,3 +76,48 @@ test('the Action pins one exact CLI version', () => {
   assert.equal(CLI_VERSION, '0.4.5');
   assert.equal(CLI_PACKAGE, '@counterfact-labs/cli@0.4.5');
 });
+
+test('writeProposal expands folders using the repository root and preserves explicit roles', async () => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const o = await fakeOptions();
+  const root = join(o.cwd, 'repository');
+  await mkdir(join(root, 'agents'), { recursive: true });
+  await writeFile(join(root, 'agents/prompt.md'), 'prompt');
+  await writeFile(join(root, 'agents/tool.py'), 'tool');
+  const file = await writeProposal({ name: 'A', files: [{ path: 'agents', folder: true }, { path: 'agents/prompt.md', role: 'prompt' }] }, 0, o.cwd, root);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { agentName: 'A', files: [
+    { path: 'agents/tool.py', role: 'other', source: 'folder' }, { path: 'agents/prompt.md', role: 'prompt' },
+  ] });
+});
+
+for (const lists of [
+  { analyzedFiles: ['prompt.md', 'tools.py', 'config.json'], omittedFiles: [{ path: 'big.md', reason: 'too-large' }, { path: 'key.env', reason: 'secret' }] },
+  { analyzedFiles: [] }, { omittedFiles: [] },
+]) test(`classify preserves optional file lists: ${JSON.stringify(lists)}`, async () => {
+  const f = await fixture('daily-recorded-clean');
+  Object.assign(f.stdout, lists);
+  const outcome = classify({ ...f, stdout: JSON.stringify(f.stdout) });
+  assert.equal(outcome.kind, 'ok');
+  for (const [key, value] of Object.entries(lists)) assert.deepEqual(outcome.result[key], value);
+  for (const key of ['analyzedFiles', 'omittedFiles']) if (!(key in lists)) assert.ok(!(key in outcome.result));
+});
+
+test('an older CLI result keeps both file list fields absent', async () => {
+  const f = await fixture('daily-recorded-clean');
+  const outcome = classify({ ...f, stdout: JSON.stringify(f.stdout) });
+  assert.ok(!('analyzedFiles' in outcome.result));
+  assert.ok(!('omittedFiles' in outcome.result));
+});
+
+for (const fields of [
+  { analyzedFiles: null }, { analyzedFiles: 'a.md' }, { analyzedFiles: [5] },
+  { omittedFiles: null }, { omittedFiles: {} }, { omittedFiles: [null] },
+  { omittedFiles: [{ path: 5, reason: 'secret' }] }, { omittedFiles: [{ path: 'a.md' }] },
+]) test(`malformed optional file lists are not retried: ${JSON.stringify(fields)}`, async () => {
+  const f = await fixture('daily-recorded-clean');
+  Object.assign(f.stdout, fields);
+  assert.deepEqual(classify({ ...f, stdout: JSON.stringify(f.stdout) }), {
+    kind: 'service', message: "Counterfact's output could not be read.", retryable: false,
+  });
+});

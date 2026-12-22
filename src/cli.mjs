@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { spawn as childSpawn } from 'node:child_process';
 import { copy } from './copy.mjs';
 import { classifyRefusal } from './refusal.mjs';
+import { expandAgentFiles } from './expand.mjs';
 // One exact version per Action release, so a new CLI publication reaches no repository until the Action is released.
 export const CLI_VERSION = '0.4.5';
 export const CLI_PACKAGE = `@counterfact-labs/cli@${CLI_VERSION}`;
@@ -29,9 +30,10 @@ export const SCHEMA_VERSION = 1;
 export function cliArgs({ workspace, proposalPath, mode }) {
   return ['analyze', workspace, '--proposal', proposalPath, '--json', ...('baseline' in mode ? ['--baseline', mode.baseline] : ['--record-baseline', mode.recordBaseline])];
 }
-export async function writeProposal(agent, index, dir) {
+export async function writeProposal(agent, index, dir, workspace = process.cwd(), expandedFiles = undefined) {
   const file = join(dir, `counterfact-proposal-${index}.json`);
-  await writeFile(file, JSON.stringify({ agentName: agent.name, files: agent.files }), { mode: 0o600 });
+  const files = expandedFiles ?? await expandAgentFiles(agent, workspace);
+  await writeFile(file, JSON.stringify({ agentName: agent.name, files }), { mode: 0o600 });
   return file;
 }
 /** @returns {Promise<{exitCode: number | null, stdout: string, timedOut: boolean}>} */
@@ -81,9 +83,14 @@ export function classify({ exitCode, stdout, timedOut = false }) {
   if (error?.class === 'out_of_runs' || exitCode === 4) return classifyRefusal({ ...error, planUrl: httpsUrl(error?.planUrl) });
   if (exitCode === 0 && json.status === 'done' && error === null) {
     if (!json.ci || !comparisons.includes(json.ci.comparison) || !validFindings(json.findings)) return unreadable(false);
+    if (json.analyzedFiles !== undefined && (!Array.isArray(json.analyzedFiles) || !json.analyzedFiles.every(file => typeof file === 'string'))) return unreadable(false);
+    if (json.omittedFiles !== undefined && (!Array.isArray(json.omittedFiles) || !json.omittedFiles.every(file => file && typeof file.path === 'string' && typeof file.reason === 'string'))) return unreadable(false);
     const compared = json.ci.comparison === 'compared';
     if (compared && (!Array.isArray(json.newFindingIds) || !validFindings(json.fixedFindings))) return unreadable(false);
-    return { kind: 'ok', result: { comparison: json.ci.comparison, findings: json.findings, newFindings: compared ? json.findings.filter(f => json.newFindingIds.includes(f.id)) : [], fixedFindings: compared ? json.fixedFindings : [], baseline: json.ci.baseline ?? null } };
+    return { kind: 'ok', result: { comparison: json.ci.comparison, findings: json.findings, newFindings: compared ? json.findings.filter(f => json.newFindingIds.includes(f.id)) : [], fixedFindings: compared ? json.fixedFindings : [], baseline: json.ci.baseline ?? null,
+      ...(json.analyzedFiles === undefined ? {} : { analyzedFiles: json.analyzedFiles }),
+      ...(json.omittedFiles === undefined ? {} : { omittedFiles: json.omittedFiles }),
+    } };
   }
   if (error?.class === 'service_error' || exitCode === 3) return { kind: 'service', message: error?.message ?? copy.unreadableOutput, retryable: true };
   return { kind: 'input', message: error?.message ?? copy.unreadableOutput };

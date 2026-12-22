@@ -5,11 +5,18 @@ export const MARKER = copy.marker;
 export const MAX_BODY_CHARS = 60_000;
 export const codeText = text => String(text ?? '').replaceAll('`', "'").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replaceAll('@', '@\u2060');
 
-// Each finding is a unit. Remove explanations from the end, then whole blocks.
+// Drop file lists first, then finding explanations from the end, then whole findings.
 // The omitted count counts affected findings once, even if both parts are removed.
 function fit(parts, limit, findingsOnly = false) {
-  const input = parts.join('\n\n');
+  let input = parts.join('\n\n');
   if (input.length <= limit) return { text: input, omitted: 0 };
+  if (!findingsOnly) {
+    const files = [...input.matchAll(/(?:\n\n)?<details><summary>Files analyzed \(\d+\)<\/summary>\n[\s\S]*?^<\/details>$|(?:\n\n)?Not analyzed:\n\n(?:`[^\n]*`: [^\n]*(?:\n(?=`)|$))+/gm)];
+    for (const block of files.reverse()) {
+      input = input.slice(0, block.index) + input.slice(block.index + block[0].length);
+      if (input.length <= limit) return { text: input, omitted: 0 };
+    }
+  }
   const entries = [];
   // Publishing can pass a complete report as one part. Find every list, and
   // preserve the headings, markers, and other prose between those lists.
@@ -80,6 +87,22 @@ export function renderFindings(findings, budget = MAX_BODY_CHARS) {
   });
   return fit(parts, budget, true);
 }
+export function renderFiles(result) {
+  const parts = [];
+  if (result.analyzedFiles !== undefined) {
+    parts.push(copy.filesAnalyzedSummary(result.analyzedFiles.length));
+    if (result.analyzedFiles.length) parts.push(result.analyzedFiles.map(file => `\`${codeText(file)}\``).join('\n'));
+  }
+  if (result.omittedFiles?.length) {
+    const reasons = new Map([
+      ['too-large', copy.fileTooLarge], ['secret', copy.fileSecret], ['not-part-of-agent', copy.fileNotPartOfAgent],
+      ['over-budget', copy.fileOverBudget], ['unavailable', copy.fileUnavailable],
+    ]);
+    parts.push(copy.notAnalyzedHeading, result.omittedFiles.map(file => `\`${codeText(file.path)}\`: ${reasons.get(file.reason) ?? copy.fileUnavailable}`).join('\n'));
+  }
+  if (result.analyzedFiles !== undefined) parts.push('</details>');
+  return parts.join('\n\n');
+}
 export function renderNotChecked(outcome, prefix, legacy = false) {
   const url = httpsUrl(outcome.planUrl);
   let message = legacy ? outcome.legacyMessage : outcome.message;
@@ -106,7 +129,7 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
   if (url) text += (message ? copy.planLink : (link => copy.planLink(link).trimStart()))(url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
   return text;
 }
-export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok'), limit = MAX_BODY_CHARS }) {
+export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'empty'), limit = MAX_BODY_CHARS }) {
   /** @type {string[]} */
   const parts = [MARKER, copy.title];
   if (hasResults || !oncePerPeriod) parts.push(copy.checkedCommit(codeText(shortSha)));
@@ -116,6 +139,7 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     const { outcome } = agent;
     if (outcome.kind === 'input' || (oncePerPeriod && outcome.kind === 'out_of_runs')) continue;
     parts.push(copy.agentHeading(toInertText(agent.name)));
+    if (outcome.kind === 'empty') parts.push(copy.noFilesToCheck);
     if (outcome.kind === 'service') parts.push(copy.unavailable);
     if (!oncePerPeriod && outcome.kind === 'out_of_runs') {
       const planUrl = linked.has(outcome.planUrl) ? null : outcome.planUrl;
@@ -124,16 +148,19 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     }
     if (outcome.kind !== 'ok') continue;
     const r = outcome.result;
-    if (r.comparison === 'no_baseline') {
+    if (r.analyzedFiles?.length === 0) parts.push(copy.noFilesToCheck);
+    else if (r.comparison === 'no_baseline') {
       parts.push(copy.noBaseline(codeText(branch)), copy.findingsHeading + '\n\n' + renderFindings(r.findings, Infinity).text);
     } else if (r.comparison === 'compared') {
       parts.push(r.newFindings.length ? copy.newHeading + '\n\n' + renderFindings(r.newFindings, Infinity).text : copy.noNew);
       if (r.fixedFindings.length) parts.push(copy.fixedHeading + '\n\n' + renderFindings(r.fixedFindings, Infinity).text);
       if (agent.staleBaseline) parts.push(copy.staleBaseline(codeText(branch), codeText(agent.staleBaseline.commit.slice(0, 7))));
     }
+    const files = renderFiles(r);
+    if (files) parts.push(files);
   }
   if (oncePerPeriod && refused.length) {
-    if (agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'service')) for (const agent of refused) parts.push(copy.agentHeading(toInertText(agent.name)));
+    if (agents.some(agent => ['ok', 'empty', 'service'].includes(agent.outcome.kind))) for (const agent of refused) parts.push(copy.agentHeading(toInertText(agent.name)));
     parts.push(renderNotChecked(refused[0].outcome, copy.requestedNotChecked));
   }
   return fitToLimit(parts, limit);

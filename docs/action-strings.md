@@ -93,7 +93,8 @@ Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 | `configUnknownKey` | error | `counterfact.yml has an unknown key "{key}" in {where}. Remove it or correct its spelling.` | Approved |
 | `configName` | error | `Each agent in counterfact.yml needs a name of 1 to 200 characters on one line.` | Approved |
 | `configDuplicateName` | error | `Two agents in counterfact.yml are named "{name}". Give each agent a different name.` | Approved |
-| `configFileCount` | error | `Agent "{name}" in counterfact.yml lists {n} files. An agent can list 1 to 5 files.` | Approved |
+| `configLegacyFileCount` | error, with `CF_CI_FILE_PICKING=0` | `Agent "{name}" in counterfact.yml lists {n} files. An agent can list 1 to 5 files.` | Approved |
+| `configFileCount` | error | `Agent "{name}" in counterfact.yml lists {n} files and folders. An agent can list 1 to 200 files and folders.` | Approved (Claude, under the December 18, 2026 wording delegation) |
 | `configRole` | error | `File {path} of agent "{name}" has the role "{role}". Use prompt, tools, model-calling code, config, or other.` | Approved |
 | `configPath` | error | `File path "{path}" of agent "{name}" must be relative to the repository root and must not contain .. segments.` | Approved |
 | `configDuplicatePath` | error | `Agent "{name}" lists {path} more than once.` | Approved |
@@ -243,7 +244,11 @@ agents:
         role: prompt
 ```
 
-Give each agent a different name. Each agent can list 1 to 5 files, relative to the repository root, with the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Each path names one file, and glob patterns are not supported.
+Give each agent a different name. Each agent can list files and folders, relative to the repository root. A file needs one of the roles `prompt`, `tools`, `model-calling code`, `config`, or `other`; a folder needs none. Counterfact analyzes the files in a folder that belong to the agent and lists any it left out. An agent can list 1 to 200 files and folders. Counterfact matches recorded checks by agent name, so a renamed agent starts without a recorded check. Glob patterns are not supported.
+
+Folder entries expand to at most 200 files per agent, including any named files. Expansion skips symbolic links, `.git`, and `node_modules`. A pull request selects an agent when it changes a named file or any path inside a listed folder. Set `CF_CI_FILE_PICKING=0` to restore file entries with the previous limit of 5 files per agent.
+
+Each agent's report includes a collapsed "Files analyzed" list when the CLI supplies it. The list also names files that were not analyzed and says why: too large, contains a secret, not part of this agent, over the size budget, or unavailable. Older CLI results without these lists add no file block. If no files remain, the report says that the agent has no files to check, and the job succeeds. When a report reaches GitHub's size limit, Counterfact drops file lists before finding explanations.
 
 The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day. The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.
 
@@ -460,3 +465,44 @@ Status: **Approved 2026-12-21 (Claude, under the December 18, 2026 wording deleg
 | Daily issue, allowance notice | `When the runs for the month or billing period are used up, Counterfact posts one notice in this issue with the server's explanation and the reset time in Pacific time, when the server supplies it.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | Pull requests, refusal reply | `If a requested check is refused because no runs are left, Counterfact replies once per pull request per period with the reason and reset time.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | R20, outcomes | `When no runs are left, the Action does not retry.` | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+
+## CI file picking (December 22)
+
+Status: **Approved (Claude, under the December 18, 2026 wording delegation)**. This covers the updated configuration instructions in the README snapshot and the new file count message. Arya approved building the design on December 22, 2026.
+
+| ID | Exact text | Status |
+|---|---|---|
+| `configExpandedFileCount` | `Agent "{name}" in counterfact.yml expands to more than 200 files. List fewer files or a smaller folder.` | Approved (Claude, under the December 18, 2026 wording delegation) |
+
+The folder expansion, change selection, and off switch instructions in the README snapshot are approved under the same delegation.
+
+The file reporting instructions in the README snapshot and these new strings are **Approved (Claude, under the December 18, 2026 wording delegation)**. Both file list fields are optional. Absent fields render nothing, and an empty omitted list adds no heading. Unknown omission reasons render as "unavailable". Paths use the existing code span escaping.
+
+| ID | Exact text | Status |
+|---|---|---|
+| `filesAnalyzedSummary` | `<details><summary>Files analyzed ({n})</summary>` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `notAnalyzedHeading` | `Not analyzed:` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `fileTooLarge` | `too large` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `fileSecret` | `contains a secret` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `fileNotPartOfAgent` | `not part of this agent` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `fileOverBudget` | `over the size budget` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `fileUnavailable` | `unavailable` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `noFilesToCheck` | `This agent has no files to check.` | Approved (Claude, under the December 18, 2026 wording delegation) |
+| `agentNoFiles` | `{name} has no files to check.` | Approved (Claude, under the December 18, 2026 wording delegation) |
+
+After an agent's findings, both issue and pull request reports use this block. File lists are dropped before finding explanations when a report exceeds GitHub's size limit.
+
+```markdown
+<details><summary>Files analyzed (3)</summary>
+
+`prompt.md`
+`tools.py`
+`config.json`
+
+Not analyzed:
+
+`big.md`: too large
+`key.env`: contains a secret
+
+</details>
+```
