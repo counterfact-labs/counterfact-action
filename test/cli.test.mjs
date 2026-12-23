@@ -141,3 +141,18 @@ test('a finished result the Action cannot read names the part that failed', asyn
     assert.equal(outcome.unreadableField, field);
   }
 });
+
+test('human lines around the JSON result do not hide it', async () => {
+  for (const name of ['pr-new-and-fixed', 'out-of-runs', 'daily-unchanged']) {
+    const o = await fakeOptions([name]); o.env.CF_FAKE_CLI_NOISE = '1';
+    const raw = await runCli(o);
+    assert.match(raw.stdout.trimEnd().split('\n').at(-1), /^\[1, 2\]$/);
+    const expected = classify({ ...raw, stdout: raw.stdout.split('\n').find(line => line.includes('"schemaVersion":1')) });
+    assert.deepEqual(classify(raw), expected);
+    assert.notEqual(expected.kind, 'service');
+  }
+});
+test('output with no JSON result of this schema stays unreadable and retryable', () => {
+  for (const stdout of ['Full results: https://example.test\n', '{"schemaVersion":2,"status":"done"}\nFull results: x\n', '[1]\nnull\n"text"\n'])
+    assert.deepEqual(classify({ exitCode: 0, stdout }), { kind: 'service', message: "Counterfact's output could not be read.", retryable: true });
+});

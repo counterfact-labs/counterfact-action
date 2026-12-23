@@ -73,13 +73,25 @@ export function httpsUrl(value) {
 }
 const comparisons = ['compared', 'no_baseline', 'recorded', 'superseded', 'unchanged'];
 const validFindings = findings => Array.isArray(findings) && findings.every(f => f && typeof f.id === 'string' && typeof f.title === 'string' && (f.file === null || typeof f.file === 'string') && (f.line === null || Number.isInteger(f.line)) && (f.explanation === null || typeof f.explanation === 'string') && (f.severity == null || typeof f.severity === 'string') && (f.headline === undefined || typeof f.headline === 'string') && (f.ifLeft === undefined || typeof f.ifLeft === 'string'));
+// The result is the last stdout line that is a JSON object of this schema, so a human line printed after it cannot hide it.
+function resultLine(stdout) {
+  const lines = stdout.split(/\r?\n/);
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index].trim();
+    if (!line.startsWith('{')) continue;
+    try {
+      const value = JSON.parse(line);
+      if (value && typeof value === 'object' && !Array.isArray(value) && value.schemaVersion === SCHEMA_VERSION) return value;
+    } catch { /* A human line that starts with a brace is not the result. */ }
+  }
+  return null;
+}
 export function classify({ exitCode, stdout, timedOut = false }) {
   // A finished result that fails validation names the failing part, so the job log can say what to report.
   const unreadable = (retryable = true, field = undefined) => ({ kind: 'service', message: copy.unreadableOutput, retryable, ...(field ? { unreadableField: field } : {}) });
   if (timedOut) return { kind: 'service', message: copy.timedOut, retryable: true };
-  let json;
-  try { json = JSON.parse(stdout.trim().split(/\r?\n/).at(-1)); } catch { return unreadable(); }
-  if (!json || json.schemaVersion !== SCHEMA_VERSION) return unreadable();
+  const json = resultLine(stdout);
+  if (!json) return unreadable();
   const error = json.error;
   if (error?.class === 'out_of_runs' || exitCode === 4) return classifyRefusal({ ...error, planUrl: httpsUrl(error?.planUrl) });
   if (exitCode === 0 && json.status === 'done' && error === null) {
