@@ -705,3 +705,15 @@ test('a rejected token on a requested check says why in the comment instead of l
   assert.match(body, /### A\n\nCounterfact could not check A: COUNTERFACT\\_TOKEN is malformed\. Set it to a valid token without spaces or line breaks\./);
   assert.match(s.annotations[0].message, /COUNTERFACT_TOKEN is malformed/);
 });
+
+test('a daily-limit refusal on the daily check opens no issue, while a monthly one does', async () => {
+  const daily = await setup({ mode: 'daily' });
+  await setRefusal(daily, { code: 'daily_run_limit', message: "This account has used today's run, and the Free plan includes 1 run a day.", resetsAt: '2026-12-19T08:00:00Z' });
+  assert.equal(await run(daily.deps), 0);
+  assert.equal(issueWrites(daily.gh).length, 0);
+  assert.equal(daily.gh.issues.length, 0);
+  const monthly = await setup({ mode: 'daily' });
+  await setRefusal(monthly);
+  assert.equal(await run(monthly.deps), 0);
+  assert.equal(monthly.gh.issues.length, 1);
+});
