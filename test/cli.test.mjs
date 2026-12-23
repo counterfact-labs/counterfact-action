@@ -7,7 +7,7 @@ test('resolves new and fixed findings',async()=>{const f=await fixture('pr-new-a
 test('unchanged keeps baseline commit and time',async()=>{const f=await fixture('daily-unchanged');assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}).result.baseline,f.stdout.ci.baseline);});
 test('out of runs validates URL and reset time',async()=>{const f=await fixture('out-of-runs');for(const url of ['http://bad','javascript:alert(1)','not a URL']){f.stdout.error.planUrl=url;f.stdout.error.resetsAt='bad';const o=classify({...f,stdout:JSON.stringify(f.stdout)});assert.equal(o.planUrl,null);assert.equal(o.resetsAt,null);}});
 test('done without ci or unknown comparison is not retryable',async()=>{const f=await fixture('done-without-ci');for(const ci of [null,{comparison:'unknown'}]){f.stdout.ci=ci;assert.equal(classify({...f,stdout:JSON.stringify(f.stdout)}).retryable,false);}});
-test('malformed finding arrays in a saved result are not retried',async()=>{const f=await fixture('pr-new-and-fixed');f.stdout.findings='wrong';assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}),{kind:'service',message:"Counterfact's output could not be read.",retryable:false});});
+test('malformed finding arrays in a saved result are not retried',async()=>{const f=await fixture('pr-new-and-fixed');f.stdout.findings='wrong';assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}),{kind:'service',message:"Counterfact's output could not be read.",retryable:false,unreadableField:'findings'});});
 for (const fields of [{}, { severity: null }, { severity: 'critical', headline: 'Short title', ifLeft: 'Customers lose time.' }, { severity: 'unknown', headline: '', ifLeft: '' }]) test(`optional finding presentation fields parse: ${JSON.stringify(fields)}`, async () => {
   const output = await fixture('pr-new-and-fixed');
   for (const finding of [...output.stdout.findings, ...output.stdout.fixedFindings]) {
@@ -23,7 +23,7 @@ for (const list of ['findings', 'fixedFindings']) for (const fields of [{ severi
   const output = await fixture('pr-new-and-fixed');
   Object.assign(output.stdout[list][0], fields);
   assert.deepEqual(classify({ ...output, stdout: JSON.stringify(output.stdout) }), {
-    kind: 'service', message: "Counterfact's output could not be read.", retryable: false,
+    kind: 'service', message: "Counterfact's output could not be read.", retryable: false, unreadableField: list,
   });
 });
 test('timeout is a retryable service failure',async()=>{const o=await fakeOptions();o.env.CF_FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100,killGraceMs:100})).kind,'service');});
@@ -118,6 +118,26 @@ for (const fields of [
   const f = await fixture('daily-recorded-clean');
   Object.assign(f.stdout, fields);
   assert.deepEqual(classify({ ...f, stdout: JSON.stringify(f.stdout) }), {
-    kind: 'service', message: "Counterfact's output could not be read.", retryable: false,
+    kind: 'service', message: "Counterfact's output could not be read.", retryable: false, unreadableField: Object.keys(fields)[0],
   });
+});
+
+test('a finished result the Action cannot read names the part that failed', async () => {
+  const f = await fixture('pr-new-and-fixed');
+  const cases = [
+    ['ci', s => { s.ci = null; }],
+    ['ci.comparison', s => { s.ci = { ...s.ci, comparison: 'unknown' }; }],
+    ['findings', s => { s.findings = [{ id: 1 }]; }],
+    ['analyzedFiles', s => { s.analyzedFiles = [1]; }],
+    ['omittedFiles', s => { s.omittedFiles = [{ path: 'a.md' }]; }],
+    ['newFindingIds', s => { delete s.newFindingIds; }],
+    ['fixedFindings', s => { s.fixedFindings = [{ id: 'x', title: 'y', file: 3 }]; }],
+  ];
+  for (const [field, change] of cases) {
+    const stdout = structuredClone(f.stdout); change(stdout);
+    const outcome = classify({ ...f, stdout: JSON.stringify(stdout) });
+    assert.equal(outcome.kind, 'service', field);
+    assert.equal(outcome.retryable, false, field);
+    assert.equal(outcome.unreadableField, field);
+  }
 });
