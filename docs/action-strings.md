@@ -104,7 +104,7 @@ Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 | `notConnectedNotice` | notice | `Connect this repository to a Counterfact account to start checks: {connectUrl}` | Proposed |
 | `signInUnavailable` | warning | `Counterfact could not sign in, so nothing was checked: {message}` | Proposed |
 | `prNumberInvalid` | error | `The pull-request input must be a pull request number, such as 42.` | Approved |
-| `cliInputError` | error | `Counterfact could not check {agentName}: {cliMessage}` | Approved |
+| `cliInputError` | error, comment | `Counterfact could not check {agentName}: {cliMessage}` | Approved; also shown under the agent heading in a pull request comment (approved 2026-12-23, Claude, under the December 18, 2026 wording delegation) |
 | `commentPermission` | error | `Counterfact could not post its comment because the workflow's token lacks permission. Add pull-requests: write under permissions in the workflow file.` | Approved |
 | `issuePermission` | error | `Counterfact could not update its issue because the workflow's token lacks permission. Add issues: write under permissions in the workflow file.` | Approved |
 | `failOnNew` | error | `This pull request adds {n} new Counterfact finding, and fail-on-new is true.` / `… adds {n} new Counterfact findings, …` | Approved |
@@ -340,7 +340,7 @@ To restore the previous refusal behavior, set `CF_ACTION_RUNOUT_ONCE: 'false'` i
 
 The Action uses the workflow's own token, `github.token`, which needs `contents: read`, `issues: write`, and `pull-requests: write`.
 
-The check job fails, with an error that says how to fix the problem, when `counterfact.yml` is missing or invalid, the token is missing or rejected, the pull request number is invalid, the CLI reports an input error, or the workflow cannot write the comment or issue. With `fail-on-new: 'true'`, the check job also fails when a requested pull request check reports new findings. The `fail-on-new` setting does not create a required status check on the pull request commit. Daily checks ignore `fail-on-new`, and when the default branch has no recorded check, no finding counts as new.
+The check job fails, with an error that says how to fix the problem, when `counterfact.yml` is missing or invalid, the token is missing or rejected, the pull request number is invalid, the CLI reports an input error, or the workflow cannot write the comment or issue. When the token is rejected or the CLI reports an input error on a requested pull request check, the comment also names the agent that was not checked and gives the error. With `fail-on-new: 'true'`, the check job also fails when a requested pull request check reports new findings. The `fail-on-new` setting does not create a required status check on the pull request commit. Daily checks ignore `fail-on-new`, and when the default branch has no recorded check, no finding counts as new.
 
 When Counterfact is unavailable, the Action retries each agent for up to 5 minutes, then reports a warning and lets the job succeed, so a Counterfact outage never fails a pull request check. Each agent's check stops after 15 minutes. The Action starts no new agent after 25 minutes, which leaves time to post results before the job's 30-minute timeout, and the remaining agents wait for the next check.
 

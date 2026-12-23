@@ -137,8 +137,10 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
   const linked = new Set();
   for (const agent of agents) {
     const { outcome } = agent;
-    if (outcome.kind === 'input' || (oncePerPeriod && outcome.kind === 'out_of_runs')) continue;
+    if (oncePerPeriod && outcome.kind === 'out_of_runs') continue;
     parts.push(copy.agentHeading(toInertText(agent.name)));
+    // Say why an agent was not checked, so a rejected token cannot leave the reply empty.
+    if (outcome.kind === 'input') parts.push(toInertText(copy.cliInputError(agent.name, outcome.message)));
     if (outcome.kind === 'empty') parts.push(copy.noFilesToCheck);
     if (outcome.kind === 'service') parts.push(copy.unavailable);
     if (!oncePerPeriod && outcome.kind === 'out_of_runs') {

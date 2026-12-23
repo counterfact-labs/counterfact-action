@@ -696,3 +696,12 @@ test('a new empty-agent status updates a PR reply despite a repeated refusal for
   assert.equal(commentWrites(s.gh).length, 2);
   assert.match(s.gh.comments[0].body, /### A\n\nThis agent has no files to check\.\n\n### B\n\nThis check didn't run:/);
 });
+
+test('a rejected token on a requested check says why in the comment instead of leaving it empty', async () => {
+  const s = await setup({ fixtures: ['input-empty-token'] });
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.comments.length, 1);
+  const body = s.gh.comments[0].body;
+  assert.match(body, /### A\n\nCounterfact could not check A: COUNTERFACT\\_TOKEN is malformed\. Set it to a valid token without spaces or line breaks\./);
+  assert.match(s.annotations[0].message, /COUNTERFACT_TOKEN is malformed/);
+});
