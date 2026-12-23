@@ -137,8 +137,10 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
   const linked = new Set();
   for (const agent of agents) {
     const { outcome } = agent;
-    if (outcome.kind === 'input' || (oncePerPeriod && outcome.kind === 'out_of_runs')) continue;
+    if (oncePerPeriod && outcome.kind === 'out_of_runs') continue;
     parts.push(copy.agentHeading(toInertText(agent.name)));
+    // Say why an agent was not checked, so a rejected token cannot leave the reply empty.
+    if (outcome.kind === 'input') parts.push(toInertText(copy.cliInputError(agent.name, outcome.message)));
     if (outcome.kind === 'empty') parts.push(copy.noFilesToCheck);
     if (outcome.kind === 'service') parts.push(copy.unavailable);
     if (!oncePerPeriod && outcome.kind === 'out_of_runs') {
@@ -160,7 +162,7 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     if (files) parts.push(files);
   }
   if (oncePerPeriod && refused.length) {
-    if (agents.some(agent => ['ok', 'empty', 'service'].includes(agent.outcome.kind))) for (const agent of refused) parts.push(copy.agentHeading(toInertText(agent.name)));
+    if (agents.some(agent => ['ok', 'empty', 'service', 'input'].includes(agent.outcome.kind))) for (const agent of refused) parts.push(copy.agentHeading(toInertText(agent.name)));
     parts.push(renderNotChecked(refused[0].outcome, copy.requestedNotChecked));
   }
   return fitToLimit(parts, limit);
