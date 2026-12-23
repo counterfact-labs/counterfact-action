@@ -63,6 +63,7 @@ Pull request comment:
 | `noBaseline` | `` `{branch}` has no recorded Counterfact check for this agent yet, so this list shows every finding in this pull request's version of the agent's files. `` | Approved |
 | `staleBaseline` | ``This comparison uses the findings recorded for `{branch}` at commit `{shortSha}`. The agent's files on `{branch}` changed after that commit, so some findings listed as new or fixed may come from those later changes.`` | Approved |
 | `unavailable` | `Counterfact was unavailable; this pull request was not checked.` | Approved |
+| `resultUnreadableComment` | `Counterfact analyzed this agent, but the Action could not read the result. The workflow run's log links to the full results.` | Approved 2026-12-23 (Claude, under the December 18, 2026 wording delegation) |
 | `prNotChecked` | `This pull request was not checked: ` with `CF_ACTION_RUNOUT_ONCE=false`, followed by `runsExhausted`, `dailyRunLimit`, or `legacyDailyLimit`, then `runsResume` and `planLink` when known | Approved (replaces the spec 7 item 1 sentence, which named the beta daily limit) |
 | `notChanged` | ``This pull request does not change the agent files listed in counterfact.yml, so commit `{shortSha}` was not checked.`` | Approved |
 | `fork` | `Counterfact does not check pull requests from forks yet.` (comment and notice) | Approved (spec: "a notice that fork pull requests are not checked yet") |
@@ -109,6 +110,7 @@ Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 | `issuePermission` | error | `Counterfact could not update its issue because the workflow's token lacks permission. Add issues: write under permissions in the workflow file.` | Approved |
 | `failOnNew` | error | `This pull request adds {n} new Counterfact finding, and fail-on-new is true.` / `… adds {n} new Counterfact findings, …` | Approved |
 | `unavailableWarning` | warning | `Counterfact was unavailable, so {agentName} was not checked: {cliMessage}` | Approved |
+| `resultUnreadable` | warning | `Counterfact analyzed {agentName}, but the Action could not read the result ({field}), so it is not reported here. The job log links to the full results.` | Approved 2026-12-23 (Claude, under the December 18, 2026 wording delegation) |
 | `outOfRunsWarning` | warning | `Counterfact did not check {agentName}: {cliMessage}` | Approved template; changed default reason is approved below |
 | `unexpected` | warning | `The Counterfact Action stopped unexpectedly, so nothing was checked: {message}` | Approved |
 | `commentFailed` | warning | `Counterfact checked this pull request but could not post its comment: {message}` | Approved |
@@ -342,7 +344,7 @@ The Action uses the workflow's own token, `github.token`, which needs `contents:
 
 The check job fails, with an error that says how to fix the problem, when `counterfact.yml` is missing or invalid, the token is missing or rejected, the pull request number is invalid, the CLI reports an input error, or the workflow cannot write the comment or issue. When the token is rejected or the CLI reports an input error on a requested pull request check, the comment also names the agent that was not checked and gives the error. With `fail-on-new: 'true'`, the check job also fails when a requested pull request check reports new findings. The `fail-on-new` setting does not create a required status check on the pull request commit. Daily checks ignore `fail-on-new`, and when the default branch has no recorded check, no finding counts as new.
 
-When Counterfact is unavailable, the Action retries each agent for up to 5 minutes, then reports a warning and lets the job succeed, so a Counterfact outage never fails a pull request check. Each agent's check stops after 15 minutes. The Action starts no new agent after 25 minutes, which leaves time to post results before the job's 30-minute timeout, and the remaining agents wait for the next check.
+When Counterfact is unavailable, the Action retries each agent for up to 5 minutes, then reports a warning and lets the job succeed, so a Counterfact outage never fails a pull request check. When an analysis finishes but the Action cannot read its result, the Action does not retry, since the analysis used a run. It reports a warning that names the part of the result it could not read, the reply says the same, and the job succeeds. Each agent's check stops after 15 minutes. The Action starts no new agent after 25 minutes, which leaves time to post results before the job's 30-minute timeout, and the remaining agents wait for the next check.
 
 When no runs are left, the Action does not retry. It reports the reason as a warning, including the reset sentence when supplied by the server, and the job succeeds. Unexpected errors in the Action also report a warning and let the job succeed.
 

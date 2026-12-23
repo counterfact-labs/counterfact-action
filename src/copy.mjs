@@ -156,6 +156,10 @@ export const copy = Object.freeze({
   baselineSuperseded: (branch, agentName) => `A later check of ${agentName} on ${branch} was already recorded, so this check was saved without replacing it.`,
   // Approved (Spec sentences retain their approved wording).
   baselineUnchanged: (agentName) => `${agentName} has not changed since its last recorded check, so no run was used.`,
+  // Approved 2026-12-23 (Claude, under the December 18, 2026 wording delegation): a finished analysis whose result fails validation.
+  resultUnreadable: (agentName, field) => `Counterfact analyzed ${agentName}, but the Action could not read the result (${field}), so it is not reported here. The job log links to the full results.`,
+  // Approved 2026-12-23 (Claude, under the December 18, 2026 wording delegation): the same case in a pull request reply.
+  resultUnreadableComment: "Counterfact analyzed this agent, but the Action could not read the result. The workflow run's log links to the full results.",
   // Approved (Spec sentences retain their approved wording).
   unreadableOutput: "Counterfact's output could not be read.",
   // Approved (Spec sentences retain their approved wording).

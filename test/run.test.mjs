@@ -717,3 +717,13 @@ test('a daily-limit refusal on the daily check opens no issue, while a monthly o
   assert.equal(await run(monthly.deps), 0);
   assert.equal(monthly.gh.issues.length, 1);
 });
+
+test('a requested check whose finished result cannot be read says so instead of calling Counterfact unavailable', async () => {
+  const s = await setup({ fixtures: ['done-without-ci'] });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+  const body = s.gh.comments[0].body;
+  assert.match(body, /### A\n\nCounterfact analyzed this agent, but the Action could not read the result\. The workflow run's log links to the full results\./);
+  assert.doesNotMatch(body, /was unavailable/);
+  assert.match(s.annotations[0].message, /^Counterfact analyzed A, but the Action could not read the result \(ci\)/);
+});
