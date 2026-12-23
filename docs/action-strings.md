@@ -410,7 +410,7 @@ Runtime wording and presentation (pull request fallbacks use `This check didn't 
 | Workflow warning | `Counterfact did not check {agentName}: {reason}` with the lowercase server opening and reset sentence, without `See plans:` | Approved 2026-12-21 (Claude, by principle) |
 | Partly checked PR, including repeats | Refused agents retain `### {agentName}` immediately before the allowance sentence whenever another agent is shown, including an agent with an outage | Approved 2026-12-21 (Claude, by principle) |
 | Removed candidate repeat text | `This agent was not checked.` | Withdrawn; no longer shipped, no approval claimed |
-| Plan links in all refusal notices | Append ` [Choose a plan]({planUrl}).` for a validated https `planUrl` in every mode; omit duplicate plain URL text and link each plan URL once per comment | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
+| Plan links in all refusal notices | Append ` [Choose a plan]({planUrl}).` for a validated https `planUrl` in every mode, or, when the server's message already says "choose a plan", link its last occurrence of those words instead (approved 2026-12-23, Claude, under the December 18, 2026 wording delegation); omit duplicate plain URL text and link each plan URL once per comment | Approved 2026-12-21 (Claude, under the December 18, 2026 wording delegation) |
 | Fully refused PR, checked-commit removal | Omit ``Counterfact checked commit `{shortSha}`.``; retained when any agent has results or the switch is off | Approved 2026-12-21 (Claude, by principle) |
 | Fully refused PR, heading removal | Omit `### {agentName}` for refused agents; retained whenever another agent is shown or with the switch off | Approved 2026-12-21 (Claude, by principle) |
 

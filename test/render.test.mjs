@@ -303,11 +303,11 @@ test('a PR with an outage names refused agents under their own headings', async 
 });
 for (const [message, expected] of [
   ["This account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan. Choose a plan: https://console.example/plan",
-    "Skipped: this account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan. [Choose a plan](https://console.example/plan)."],
+    "Skipped: this account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, [choose a plan](https://console.example/plan)."],
   ['This allowance is exhausted. (https://console.example/plan).', 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/plan).'],
   ['This allowance is exhausted. <https://console.example/plan>.', 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/plan).'],
   ['This allowance is exhausted. [choose a plan](https://console.example/plan).', 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/plan).'],
-  ['This allowance is exhausted. Choose a plan at https://console.example/plan. Runs resume tomorrow.', 'Skipped: this allowance is exhausted. Choose a plan. Runs resume tomorrow. [Choose a plan](https://console.example/plan).'],
+  ['This allowance is exhausted. Choose a plan at https://console.example/plan. Runs resume tomorrow.', 'Skipped: this allowance is exhausted. [Choose a plan](https://console.example/plan). Runs resume tomorrow.'],
 ]) test(`the removed plan URL leaves no empty label or delimiters: ${message.slice(-60)}`, () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message, planUrl: 'https://console.example/plan' } }) });
   assert.equal(renderNotChecked(outcome, 'Skipped: '), expected);
