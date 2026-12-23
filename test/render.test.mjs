@@ -401,3 +401,9 @@ test('an empty agent and a refused agent each keep their own heading', async () 
   const body = comment([{ name: 'Empty', outcome: { kind: 'empty' } }, await report('out-of-runs', 'Refused')]);
   assert.match(body, /### Empty\n\nThis agent has no files to check\.\n\n### Refused\n\nThis check didn't run:/);
 });
+
+test('a refused agent keeps its own heading when another agent had an input error', async () => {
+  const body = comment([await report('input-empty-token', 'A'), await report('out-of-runs', 'B')]);
+  assert.match(body, /### A\n\nCounterfact could not check A: /);
+  assert.match(body, /### B\n\nThis check didn't run: /);
+});
