@@ -124,10 +124,14 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
     .replace(/\.(?:\s*\.)+/g, '.')
     .replace(/^[\s.,;:!?]+$/, '')
     .trim();
-  let text = prefix + toInertText(message);
+  const inert = toInertText(message);
+  if (!url) return prefix + inert;
   // Encode Markdown/HTML delimiters so a valid URL cannot inject another link.
-  if (url) text += (message ? copy.planLink : (link => copy.planLink(link).trimStart()))(url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()));
-  return text;
+  const link = url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  // When the message already says "choose a plan", link those words instead of repeating them.
+  const phrase = [...inert.matchAll(/\b[Cc]hoose a plan\b/g)].at(-1);
+  if (phrase) return prefix + inert.slice(0, phrase.index) + `[${phrase[0]}](${link})` + inert.slice(phrase.index + phrase[0].length);
+  return prefix + inert + (message ? copy.planLink : (l => copy.planLink(l).trimStart()))(link);
 }
 export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'empty'), limit = MAX_BODY_CHARS }) {
   /** @type {string[]} */
