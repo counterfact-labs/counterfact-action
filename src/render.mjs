@@ -171,6 +171,19 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
   }
   return fitToLimit(parts, limit);
 }
+// When a request checks nothing, the reply keeps the last results and puts this reason above them.
+export function uncheckedNotice(agents) {
+  const lines = [];
+  for (const { name, outcome } of agents) {
+    if (outcome.kind === 'service') lines.push(outcome.unreadableField ? copy.resultUnreadable(name, outcome.unreadableField)
+      : outcome.message === copy.runTimeLimit(name) ? outcome.message : copy.unavailableWarning(name, outcome.message));
+    if (outcome.kind === 'input') lines.push(copy.cliInputError(name, outcome.message));
+  }
+  const parts = lines.map(line => toInertText(line));
+  const refused = agents.find(agent => agent.outcome.kind === 'out_of_runs');
+  if (refused) parts.push(renderNotChecked(refused.outcome, copy.requestedNotChecked));
+  return parts.length ? [...parts, copy.lastCheckNote.trim()].join('\n\n') : null;
+}
 export const renderNotChangedComment = shortSha => [MARKER, copy.title, copy.notChanged(codeText(shortSha))].join('\n\n');
 export const renderForkComment = () => [MARKER, copy.title, copy.fork].join('\n\n');
 export const renderNotConnectedComment = connectUrl => [MARKER, copy.title, copy.notConnected(connectUrl)].join('\n\n');

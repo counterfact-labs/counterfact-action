@@ -727,3 +727,54 @@ test('a requested check whose finished result cannot be read says so instead of 
   assert.doesNotMatch(body, /was unavailable/);
   assert.match(s.annotations[0].message, /^Counterfact analyzed A, but the Action could not read the result \(ci\)/);
 });
+
+test('a request that checks nothing keeps the last results in the reply and says why it did not run', async () => {
+  const cases = [
+    { name: 'first refusal in a period', prepare: s => setRefusal(s, { code: 'daily_run_limit', message: "This account has used today's run, and the Free plan includes 1 run a day.", resetsAt: '2026-12-19T08:00:00Z' }), reason: /This check didn't run: this account has used today's run, and the Free plan includes 1 run a day\./, exit: 0 },
+    { name: 'outage', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['service-unreachable'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /Counterfact was unavailable, so A was not checked: /, exit: 0 },
+    { name: 'rejected token', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['input-empty-token'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /Counterfact could not check A: COUNTERFACT\\_TOKEN is malformed\./, exit: 1 },
+  ];
+  for (const c of cases) {
+    const s = await setup();
+    assert.equal(await run(s.deps), 0, c.name);
+    const checked = s.gh.comments[0].body;
+    assert.match(checked, /Approval is missing/, c.name);
+    s.deps.target.headSha = 'def567890123';
+    await c.prepare(s);
+    assert.equal(await run(s.deps), c.exit, c.name);
+    assert.equal(s.gh.comments.length, 1, c.name);
+    const body = s.gh.comments[0].body;
+    assert.match(body, c.reason, c.name);
+    assert.match(body, /The findings below are from the last check that ran\./, c.name);
+    assert.match(body, /Counterfact checked commit `abc1234`\./, c.name);
+    assert.match(body, /Approval is missing/, c.name);
+    assert.ok(body.indexOf('The findings below') < body.indexOf('Counterfact checked commit'), c.name);
+    // A later successful check replaces the notice and the old results.
+    s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['pr-no-new'])).env.CF_FAKE_CLI_FIXTURES;
+    assert.equal(await run(s.deps), 0, c.name);
+    const after = s.gh.comments[0].body;
+    assert.doesNotMatch(after, /The findings below are from the last check that ran|didn't run|was unavailable|could not check/, c.name);
+    assert.match(after, /Counterfact checked commit `def5678`\./, c.name);
+  }
+});
+
+test('a second unchecked request replaces the earlier notice instead of stacking it', async () => {
+  const s = await setup();
+  assert.equal(await run(s.deps), 0);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['service-unreachable'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 0);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['input-empty-token'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 1);
+  const body = s.gh.comments[0].body;
+  assert.equal((body.match(/The findings below are from the last check that ran/g) ?? []).length, 1);
+  assert.doesNotMatch(body, /was unavailable/);
+  assert.match(body, /could not check A/);
+  assert.match(body, /Approval is missing/);
+});
+
+test('without earlier results an unchecked request keeps its current reply', async () => {
+  const s = await setup({ fixtures: ['service-unreachable'] });
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.comments[0].body, /Counterfact was unavailable; this pull request was not checked\./);
+  assert.doesNotMatch(s.gh.comments[0].body, /last check that ran/);
+});
