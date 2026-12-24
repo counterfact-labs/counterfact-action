@@ -8,7 +8,7 @@ import { changedAgents } from './changes.mjs';
 import { expandAgentFiles } from './expand.mjs';
 import { writeProposal, cliArgs, runCli, classify, cliEnvironment, CLI_VERSION } from './cli.mjs';
 import { withRetry } from './retry.mjs';
-import { renderComment, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
+import { renderComment, uncheckedNotice, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
 import { upsertComment } from './comment.mjs';
 import { refusalMarker } from './refusal.mjs';
 import { findIssue, publishIssue, publishConnectIssue, renderIssue } from './issue.mjs';
@@ -37,8 +37,8 @@ export async function run(deps) {
   const redact = value => tokens.flatMap(token => [token, toInertText(token), codeText(token)]).reduce((text, token) => text.replaceAll(token, '[redacted]'), String(value));
   const redactTree = value => typeof value === 'string' ? redact(value) : Array.isArray(value) ? value.map(redactTree) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, redactTree(entry)])) : value;
   const annotate = (kind, text) => (deps.annotate ?? productionAnnotate)(kind, redact(text));
-  async function comment(body, refusal = null, hasResults = false) {
-    try { await upsertComment(github, { number: target.number, body: redact(body), refusal, hasResults, oncePerPeriod }); return 0; }
+  async function comment(body, refusal = null, hasResults = false, unchecked = null) {
+    try { await upsertComment(github, { number: target.number, body: redact(body), refusal, hasResults, oncePerPeriod, unchecked: unchecked === null ? null : redact(unchecked) }); return 0; }
     catch (error) {
       if (error.status === 403) { annotate('error', copy.commentPermission); return 1; }
       annotate('warning', copy.commentFailed(error.message)); return 0;
@@ -138,7 +138,8 @@ export async function run(deps) {
     const hasResults = reports.some(report => report.outcome.kind === 'ok' || report.outcome.kind === 'empty');
     // Add stored period markers before shortening the reply, so omissions are counted once.
     const commentOptions = { shortSha: target.headSha.slice(0, 7), branch: redact(branch), agents: redactTree(reports), oncePerPeriod, hasResults, limit: Infinity };
-    const commentFailed = await comment(renderComment(commentOptions), oncePerPeriod && refused ? refusalMarker(refused, null, now()) : null, hasResults);
+    const commentFailed = await comment(renderComment(commentOptions), oncePerPeriod && refused ? refusalMarker(refused, null, now()) : null, hasResults,
+      hasResults ? null : uncheckedNotice(redactTree(reports)));
     const newCount = reports.reduce((n, r) => n + (r.outcome.kind === 'ok' && r.outcome.result.comparison === 'compared' ? r.outcome.result.newFindings.length : 0), 0);
     const failOnNew = env.CF_ACTION_FAIL_ON_NEW === 'true' && newCount > 0;
     if (failOnNew) annotate('error', copy.failOnNew(newCount));
