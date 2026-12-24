@@ -185,5 +185,9 @@ export function uncheckedNotice(agents) {
   return parts.length ? [...parts, copy.lastCheckNote.trim()].join('\n\n') : null;
 }
 export const renderNotChangedComment = shortSha => [MARKER, copy.title, copy.notChanged(codeText(shortSha))].join('\n\n');
+const configErrorLine = message => copy.requestedNotChecked + toInertText(message.replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase()));
+export const renderConfigErrorComment = message => [MARKER, copy.title, configErrorLine(message)].join('\n\n');
+// The same reason above a reply's earlier results, which the reply keeps.
+export const configErrorNotice = message => [configErrorLine(message), copy.lastCheckNote.trim()].join('\n\n');
 export const renderForkComment = () => [MARKER, copy.title, copy.fork].join('\n\n');
 export const renderNotConnectedComment = connectUrl => [MARKER, copy.title, copy.notConnected(connectUrl)].join('\n\n');

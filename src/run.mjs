@@ -8,7 +8,7 @@ import { changedAgents } from './changes.mjs';
 import { expandAgentFiles } from './expand.mjs';
 import { writeProposal, cliArgs, runCli, classify, cliEnvironment, CLI_VERSION } from './cli.mjs';
 import { withRetry } from './retry.mjs';
-import { renderComment, uncheckedNotice, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
+import { renderComment, uncheckedNotice, renderConfigErrorComment, configErrorNotice, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
 import { upsertComment } from './comment.mjs';
 import { refusalMarker } from './refusal.mjs';
 import { findIssue, publishIssue, publishConnectIssue, renderIssue } from './issue.mjs';
@@ -145,7 +145,12 @@ export async function run(deps) {
     if (failOnNew) annotate('error', copy.failOnNew(newCount));
     return inputFailed || commentFailed || failOnNew ? 1 : 0;
   } catch (error) {
-    if (error instanceof ConfigError) { annotate('error', error.message); return 1; }
+    if (error instanceof ConfigError) {
+      annotate('error', error.message);
+      // A requested check runs outside the pull request's checks, so its reply is the only place the requester sees the problem.
+      if (target.mode === 'pull_request') await comment(renderConfigErrorComment(error.message), null, false, configErrorNotice(error.message));
+      return 1;
+    }
     annotate('warning', copy.unexpected(error.message)); return 0;
   }
 }

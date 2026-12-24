@@ -778,3 +778,30 @@ test('without earlier results an unchecked request keeps its current reply', asy
   assert.match(s.gh.comments[0].body, /Counterfact was unavailable; this pull request was not checked\./);
   assert.doesNotMatch(s.gh.comments[0].body, /last check that ran/);
 });
+
+test('a requested check with a counterfact.yml problem says so in the reply', async () => {
+  const bad = await setup({ config: 'version: 1\nagents:\n  - name: "A"\n    files: [\n' });
+  assert.equal(await run(bad.deps), 1);
+  assert.equal(bad.gh.comments.length, 1);
+  assert.match(bad.gh.comments[0].body, /^<!-- counterfact-action -->\n\n## Counterfact\n\nThis check didn't run: counterfact\.yml could not be read as YAML: /);
+  assert.match(bad.annotations[0].message, /^counterfact\.yml could not be read as YAML/);
+  const missing = await setup({ config: JSON.stringify({ version: 1, agents: [{ name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role: 'prompt' }, { path: 'gone.md', role: 'prompt' }] }] }) });
+  assert.equal(await run(missing.deps), 1);
+  assert.match(missing.gh.comments[0].body, /This check didn't run: agent "A" lists gone\.md, but that file does not exist in this commit\. Update counterfact\.yml to match the agent's files\./);
+  const daily = await setup({ mode: 'daily', config: 'version: 2\nagents: []\n' });
+  assert.equal(await run(daily.deps), 1);
+  assert.equal(daily.gh.comments.length, 0);
+});
+
+test('a counterfact.yml problem keeps earlier results in the reply and says why above them', async () => {
+  const s = await setup();
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+  await writeFile(join(s.workspace, 'counterfact.yml'), 'version: 1\nagents:\n  - name: "A"\n    files: [\n');
+  assert.equal(await run(s.deps), 1);
+  const body = s.gh.comments[0].body;
+  assert.match(body, /This check didn't run: counterfact\.yml could not be read as YAML: /);
+  assert.match(body, /The findings below are from the last check that ran\./);
+  assert.match(body, /Approval is missing/);
+  assert.ok(body.indexOf("This check didn't run") < body.indexOf('Counterfact checked commit'));
+});
