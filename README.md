@@ -31,7 +31,7 @@ Folder entries expand to at most 200 files per agent, including any named files.
 
 Each agent's report includes a collapsed "Files analyzed" list when the CLI supplies it. The list also names files that were not analyzed and says why: too large, contains a secret, not part of this agent, over the size budget, or unavailable. Older CLI results without these lists add no file block. If no files remain, the report says that the agent has no files to check, and the job succeeds. When a report reaches GitHub's size limit, Counterfact drops file lists before finding explanations.
 
-The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day. The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.
+The workflow signs in to Counterfact with its GitHub identity token, so it needs no secret. The `id-token: write` permission below allows that. It also needs no Counterfact account: a repository that is not connected to one uses Free runs shared by its GitHub owner, 3 a month and at most 1 a day. A repository's first check does not count toward the daily limit, so a requested pull request check can run the same day; it still uses one of the 3 monthly runs. The daily check, requested pull request checks, and the owner's other unconnected repositories all use the same Free runs.
 
 Add `.github/workflows/counterfact.yml`:
 
