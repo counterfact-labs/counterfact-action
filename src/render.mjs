@@ -185,5 +185,6 @@ export function uncheckedNotice(agents) {
   return parts.length ? [...parts, copy.lastCheckNote.trim()].join('\n\n') : null;
 }
 export const renderNotChangedComment = shortSha => [MARKER, copy.title, copy.notChanged(codeText(shortSha))].join('\n\n');
+export const renderConfigErrorComment = message => [MARKER, copy.title, copy.requestedNotChecked + toInertText(message.replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase()))].join('\n\n');
 export const renderForkComment = () => [MARKER, copy.title, copy.fork].join('\n\n');
 export const renderNotConnectedComment = connectUrl => [MARKER, copy.title, copy.notConnected(connectUrl)].join('\n\n');
