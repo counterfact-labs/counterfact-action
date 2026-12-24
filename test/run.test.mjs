@@ -792,3 +792,16 @@ test('a requested check with a counterfact.yml problem says so in the reply', as
   assert.equal(await run(daily.deps), 1);
   assert.equal(daily.gh.comments.length, 0);
 });
+
+test('a counterfact.yml problem keeps earlier results in the reply and says why above them', async () => {
+  const s = await setup();
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+  await writeFile(join(s.workspace, 'counterfact.yml'), 'version: 1\nagents:\n  - name: "A"\n    files: [\n');
+  assert.equal(await run(s.deps), 1);
+  const body = s.gh.comments[0].body;
+  assert.match(body, /This check didn't run: counterfact\.yml could not be read as YAML: /);
+  assert.match(body, /The findings below are from the last check that ran\./);
+  assert.match(body, /Approval is missing/);
+  assert.ok(body.indexOf("This check didn't run") < body.indexOf('Counterfact checked commit'));
+});
