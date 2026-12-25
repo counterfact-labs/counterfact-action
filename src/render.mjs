@@ -103,11 +103,10 @@ export function renderFiles(result) {
   if (result.analyzedFiles !== undefined) parts.push('</details>');
   return parts.join('\n\n');
 }
-export function renderNotChecked(outcome, prefix, legacy = false) {
-  const url = httpsUrl(outcome.planUrl);
-  let message = legacy ? outcome.legacyMessage : outcome.message;
+// Remove every copy of the plan URL, with any label or delimiters that only carried it.
+function withoutPlanUrl(message, url) {
   // Compare complete, normalized URLs so a different path or query stays intact.
-  if (url) message = message.replace(/https:\/\/\S+/gi, candidate => {
+  message = message.replace(/https:\/\/\S+/gi, candidate => {
     for (let end = candidate.length; end > 0; end--) {
       if (httpsUrl(candidate.slice(0, end)) === url) return '\uE000' + candidate.slice(end);
       // Try without prose delimiters, preserving parentheses inside the URL.
@@ -116,7 +115,7 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
     return candidate;
   });
   // Drop what only carried the removed URL: a Markdown label or brackets around it, and a label such as "Choose a plan:" or "at" before it.
-  if (url) message = message
+  return message
     .replace(/\[[^\]\n]*\]\(\uE000\)/g, '\uE000')
     .replace(/[(<]\uE000[)>]/g, '\uE000')
     .replace(/(?:\s+at|(?:^|(?<=[.!?]))\s*[A-Z][\w ]{0,40}:)\s*\uE000/g, '\uE000')
@@ -124,8 +123,22 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
     .replace(/\.(?:\s*\.)+/g, '.')
     .replace(/^[\s.,;:!?]+$/, '')
     .trim();
+}
+/** Plain text for a job annotation, which shows no Markdown: the plan URL appears once. */
+export function plainNotChecked(outcome) {
+  const url = httpsUrl(outcome.planUrl);
+  if (!url) return outcome.message;
+  const message = withoutPlanUrl(outcome.message, url);
+  const phrase = [...message.matchAll(/\b[Cc]hoose a plan\b\.?/g)].at(-1);
+  if (!phrase) return (message ? `${message} ` : '') + copy.planLinkPlain(url);
+  return message.slice(0, phrase.index) + phrase[0].replace(/\.$/, '') + `: ${url}` + message.slice(phrase.index + phrase[0].length);
+}
+export function renderNotChecked(outcome, prefix, legacy = false) {
+  const url = httpsUrl(outcome.planUrl);
+  let message = legacy ? outcome.legacyMessage : outcome.message;
+  if (!url) return prefix + toInertText(message);
+  message = withoutPlanUrl(message, url);
   const inert = toInertText(message);
-  if (!url) return prefix + inert;
   // Encode Markdown/HTML delimiters so a valid URL cannot inject another link.
   const link = url.replace(/[()<>"'\\]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   // When the message already says "choose a plan", link those words instead of repeating them.

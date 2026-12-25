@@ -8,7 +8,7 @@ import { changedAgents } from './changes.mjs';
 import { expandAgentFiles } from './expand.mjs';
 import { writeProposal, cliArgs, runCli, classify, cliEnvironment, CLI_VERSION } from './cli.mjs';
 import { withRetry } from './retry.mjs';
-import { renderComment, uncheckedNotice, renderConfigErrorComment, configErrorNotice, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
+import { renderComment, plainNotChecked, uncheckedNotice, renderConfigErrorComment, configErrorNotice, renderForkComment, renderNotChangedComment, renderNotConnectedComment, codeText } from './render.mjs';
 import { upsertComment } from './comment.mjs';
 import { refusalMarker } from './refusal.mjs';
 import { findIssue, publishIssue, publishConnectIssue, renderIssue } from './issue.mjs';
@@ -104,7 +104,7 @@ export async function run(deps) {
           return classified.kind === 'service' && now() >= deadline ? timeLimit : classified;
         }, { now, sleep: milliseconds => sleep(Math.min(milliseconds, Math.max(0, deadline - now()))) });
       }
-      if (outcome.kind === 'out_of_runs') { refused = outcome; refusedAt = startedAt; annotate('warning', copy.outOfRunsWarning(agent.name, oncePerPeriod ? outcome.message : outcome.legacyWarningMessage)); }
+      if (outcome.kind === 'out_of_runs') { refused = outcome; refusedAt = startedAt; annotate('warning', copy.outOfRunsWarning(agent.name, oncePerPeriod ? plainNotChecked(outcome) : outcome.legacyWarningMessage)); }
       if (outcome.kind === 'service') annotate('warning', outcome === timeLimit ? outcome.message : outcome.unreadableField ? copy.resultUnreadable(agent.name, outcome.unreadableField) : copy.unavailableWarning(agent.name, outcome.message));
       if (outcome.kind === 'input') annotate('error', copy.cliInputError(agent.name, outcome.message));
       if (outcome.kind === 'empty' || (outcome.kind === 'ok' && outcome.result.analyzedFiles?.length === 0)) annotate('notice', copy.agentNoFiles(agent.name));

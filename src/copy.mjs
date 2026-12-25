@@ -50,6 +50,8 @@ export const copy = Object.freeze({
   runsResume: (resetTime) => ` Runs are available again on ${resetTime} Pacific.`,
   // Approved (Claude, under the December 18, 2026 wording delegation).
   planLink: (planUrl) => ` [Choose a plan](${planUrl}).`,
+  // Approved 2026-12-25 (Claude, under the December 18, 2026 wording delegation): the plan link in a plain-text job annotation (CI-40).
+  planLinkPlain: (planUrl) => `Choose a plan: ${planUrl}`,
   // Approved (Spec sentences retain their approved wording).
   marker: "<!-- counterfact-action -->",
   // Approved (Spec sentences retain their approved wording).
