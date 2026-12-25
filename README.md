@@ -40,6 +40,8 @@ name: Counterfact
 on:
   schedule:
     - cron: "23 10 * * *"   # once a day at 10:23 UTC (2:23 AM Pacific in winter, 3:23 AM in summer)
+  push:
+    paths: [.github/workflows/counterfact.yml]   # the first check, when this file reaches the default branch
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -77,7 +79,7 @@ jobs:
       - uses: counterfact-labs/counterfact-action@v1
 ```
 
-Commit both files to the default branch. Then start the workflow once by hand, leaving the pull request number empty, to record the first check of each agent. When the Free runs are used up, the check posts a "Choose a plan" link; sign in there to move the repository to your own account and plan. If the check instead posts a link to connect the repository to an account, open it and sign in, then start the workflow again. If the check finds problems, it opens the issue. With the GitHub identity token, that first check uses one run.
+Commit both files to the default branch. That push starts the first check of each agent, and a later change to this workflow file on the default branch starts another. Pushes to other branches start no check. When the Free runs are used up, the check posts a "Choose a plan" link; sign in there to move the repository to your own account and plan. If the check instead posts a link to connect the repository to an account, open it and sign in, then start the workflow again. If the check finds problems, it opens the issue. With the GitHub identity token, that first check uses one run.
 
 A repository that already saves a Counterfact CI token as the secret `COUNTERFACT_TOKEN` can keep passing it as the `token` input under `with:`, and the Action then uses the token instead.
 
@@ -85,7 +87,7 @@ Keep both jobs, and do not add a checkout step. The gate job accepts or rejects 
 
 ## Daily checks
 
-The workflow starts at 10:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. A check where no agent changed uses no run. When no runs are left, the remaining agents wait for a later daily check.
+The workflow starts at 10:23 UTC each day, and also when this workflow file changes on the default branch. Each time, it asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. A check where no agent changed uses no run. When no runs are left, the remaining agents wait for a later daily check.
 
 The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or no runs are left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below. If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period. Removing an agent from `counterfact.yml` removes its section.
 

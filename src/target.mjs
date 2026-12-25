@@ -2,6 +2,8 @@ import { copy } from './copy.mjs';
 export async function resolveTarget({ eventName, payload, defaultBranch, sha }, github) {
   let number;
   if (eventName === 'schedule') return { mode: 'daily', branch: defaultBranch, sha };
+  // The workflow's push trigger lists only its own file, so this runs the first check once setup lands.
+  if (eventName === 'push') return payload.ref === `refs/heads/${defaultBranch}` ? { mode: 'daily', branch: defaultBranch, sha } : { mode: 'skip', notice: '' };
   if (eventName === 'workflow_dispatch') {
     const input = payload.inputs?.['pull-request'] ?? '';
     if (input === '') return { mode: 'daily', branch: defaultBranch, sha: await github.branchHeadSha(defaultBranch) };

@@ -36,7 +36,7 @@ for (const permission of ['read', 'triage', 'none']) test(`gate mode rejects ${p
   assert.deepEqual(github.calls.map(c => c.method), ['permission']);
 });
 
-for (const fixture of ['comment-other', 'comment-request-uppercase', 'comment-edited', 'comment-by-bot', 'comment-on-issue', 'push', 'pull-request']) {
+for (const fixture of ['comment-other', 'comment-request-uppercase', 'comment-edited', 'comment-by-bot', 'comment-on-issue', 'pull-request']) {
   test(`gate mode rejects ${fixture} without a reply`, async t => {
     const { status, output, github } = await runGate(t, { fixture });
     assert.equal(status, 0);
@@ -47,6 +47,15 @@ for (const fixture of ['comment-other', 'comment-request-uppercase', 'comment-ed
     assert.deepEqual(github.calls, []);
   });
 }
+
+test('gate mode accepts a push to the default branch as a daily check of the pushed commit', async t => {
+  const { status, output, github } = await runGate(t, { fixture: 'push', mode: 'check' });
+  assert.equal(status, 0);
+  assert.equal(output.allowed, 'true');
+  assert.equal(output.kind, 'daily');
+  assert.equal(output.ref, 'default-sha');
+  assert.deepEqual(github.calls, []);
+});
 
 for (const body of ['/counterfact-extra', '/counterfact please']) test(`gate mode rejects prefix command ${body}`, async t => {
   const { output, github } = await runGate(t, { body });

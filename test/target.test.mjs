@@ -11,7 +11,10 @@ for(const [body,accepted] of [['/counterfact',true],['/counterfact\nplease check
 test('a request on an issue gives a notice',async()=>assert.match((await resolveTarget(await event('comment-on-issue'),fake())).notice,/only in pull request/));
 test('closed pull requests are skipped',async()=>assert.deepEqual(await resolveTarget(await event('dispatch-pr'),fake({open:false})),{mode:'skip',notice:'Pull request 7 is closed, so it was not checked.'}));
 test('forks are targeted without checkout',async()=>assert.deepEqual(await resolveTarget(await event('dispatch-pr'),fake({fork:true})),{mode:'pull_request',number:7,headSha:'head123',skip:'fork'}));
-for(const name of ['push','pull-request'])test(`${name} is unsupported`,async()=>assert.equal((await resolveTarget(await event(name),fake())).notice,`Counterfact checks once a day, on a /counterfact comment, or when the workflow is started by hand, so it ignored this ${name==='pull-request'?'pull_request':name} event.`));
+test('pull_request is unsupported',async()=>assert.equal((await resolveTarget(await event('pull-request'),fake())).notice,'Counterfact checks once a day, when its workflow file changes on the default branch, on a /counterfact comment, or when the workflow is started by hand, so it ignored this pull_request event.'));
+// README: "That push starts the first check of each agent ... Pushes to other branches start no check."
+test('a push to the default branch is a daily check of the pushed commit',async()=>assert.deepEqual(await resolveTarget(await event('push'),fake()),{mode:'daily',branch:'main',sha:'abc1234'}));
+test('a push to another branch is silent',async()=>{const e=await event('push');e.payload.ref='refs/heads/counterfact-ci-setup';assert.deepEqual(await resolveTarget(e,fake()),{mode:'skip',notice:''});});
 for(const value of ['0','-1','1.5',' 7','7 ','12345678901','abc'])test(`rejects input ${value}`,async()=>{const e=await event('dispatch-pr');e.payload.inputs['pull-request']=value;assert.equal((await resolveTarget(e,fake())).mode,'invalid');});
 test('gate writes target, checkout, and ref; invalid and unexpected outcomes stop checkout',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'cf-gate-'));
