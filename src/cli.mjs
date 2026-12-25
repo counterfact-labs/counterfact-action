@@ -36,28 +36,28 @@ export async function writeProposal(agent, index, dir, workspace = process.cwd()
   await writeFile(file, JSON.stringify({ agentName: agent.name, files }), { mode: 0o600 });
   return file;
 }
-/** @returns {Promise<{exitCode: number | null, stdout: string, timedOut: boolean}>} */
+/** @returns {Promise<{exitCode: number | null, stdout: string, timedOut: boolean, spawnError?: string}>} */
 export function runCli({ command, args, env, cwd, timeoutMs = 900_000, killGraceMs = 10_000, spawn = childSpawn }) {
   return new Promise(resolve => {
     let stdout = '', timedOut = false, killTimer, timer, closed = false, closedCode = null;
-    const finish = exitCode => {
+    const finish = (exitCode, error = undefined) => {
       closed = true; closedCode = exitCode; clearTimeout(timer);
       // A launcher can exit while its analysis child ignores SIGTERM.
       if (timedOut && killTimer) return;
-      resolve({ exitCode, stdout, timedOut });
+      resolve({ exitCode, stdout, timedOut, spawnError: error?.code ?? error?.name });
     };
     let child;
     try {
       child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'inherit'], shell: false, detached: process.platform !== 'win32' });
-    } catch { finish(null); return; }
+    } catch (error) { finish(null, error); return; }
     child.stdout.on('data', chunk => { stdout += chunk.toString(); });
-    child.once('error', () => finish(null));
+    child.once('error', error => finish(null, error));
     child.once('close', code => finish(code));
     const terminate = signal => {
       try {
         if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, signal);
         else child.kill(signal);
-      } catch { /* The process group has already exited. */ }
+      } catch { /* eslint-disable-line no-restricted-syntax -- The process group has already exited. */ }
     };
     timer = setTimeout(() => {
       timedOut = true; terminate('SIGTERM');
@@ -69,7 +69,7 @@ export function runCli({ command, args, env, cwd, timeoutMs = 900_000, killGrace
   });
 }
 export function httpsUrl(value) {
-  try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null; } catch { return null; }
+  try { const url = new URL(value); return url.protocol === 'https:' ? url.href : null; } catch { return null; } // eslint-disable-line no-restricted-syntax -- A value that is not a URL is not an https URL.
 }
 const comparisons = ['compared', 'no_baseline', 'recorded', 'superseded', 'unchanged'];
 const validFindings = findings => Array.isArray(findings) && findings.every(f => f && typeof f.id === 'string' && typeof f.title === 'string' && (f.file === null || typeof f.file === 'string') && (f.line === null || Number.isInteger(f.line)) && (f.explanation === null || typeof f.explanation === 'string') && (f.severity == null || typeof f.severity === 'string') && (f.headline === undefined || typeof f.headline === 'string') && (f.ifLeft === undefined || typeof f.ifLeft === 'string'));
@@ -82,7 +82,7 @@ function resultLine(stdout) {
     try {
       const value = JSON.parse(line);
       if (value && typeof value === 'object' && !Array.isArray(value) && value.schemaVersion === SCHEMA_VERSION) return value;
-    } catch { /* A human line that starts with a brace is not the result. */ }
+    } catch { /* eslint-disable-line no-restricted-syntax -- A human line that starts with a brace is not the result. */ }
   }
   return null;
 }

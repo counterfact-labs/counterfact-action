@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveTarget } from './target.mjs';
 import { createGitHub } from './github.mjs';
 import { copy } from './copy.mjs';
-import { annotate as annotation } from './annotate.mjs';
+import { annotate as annotation, failureDetail } from './annotate.mjs';
 import { run } from './run.mjs';
 export async function gate({ env = process.env, github = undefined, annotate = annotation }) {
   let target, code = 0;
@@ -20,6 +20,7 @@ export async function gate({ env = process.env, github = undefined, annotate = a
     // Fork replies stay outside check concurrency and use the existing reporting policy.
     if (mode === 'gate' && target.mode === 'pull_request' && target.skip === 'fork') code = await run({ env, target, github, annotate });
   } catch (error) {
+    annotate('debug', failureDetail('gate', error));
     annotate('warning', copy.unexpected(error.message)); target = { mode: 'skip' };
   }
   const allowed = target.mode === 'daily' || (target.mode === 'pull_request' && target.skip === null);

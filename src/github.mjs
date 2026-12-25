@@ -1,6 +1,6 @@
 import { copy } from './copy.mjs';
 export class GitHubError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message) { super(message); this.name = 'GitHubError'; this.status = status; }
 }
 const paths = files => files.flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
 export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, fetch: request = globalThis.fetch, timeoutMs = 15_000 }) {

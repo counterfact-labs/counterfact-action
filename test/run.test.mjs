@@ -3,9 +3,9 @@ import { run } from '../src/run.mjs';import { createFakeGitHub } from './helpers
 async function setup({fixtures=['pr-new-and-fixed'],agents=1,mode='pull_request',github={},config,token='cf_secret_action',failOnNew='false'}={}){
  const o=await fakeOptions(fixtures);const workspace=join(o.cwd,'workspace');await mkdir(join(workspace,'skills/counterfact'),{recursive:true});await writeFile(join(workspace,'skills/counterfact/SKILL.md'),'prompt');await writeFile(join(workspace,'b.md'),'second prompt');
  await writeFile(join(workspace,'counterfact.yml'),config??JSON.stringify({version:1,agents:[{name:'A',files:[{path:'skills/counterfact/SKILL.md',role:'prompt'}]},...(agents>1?[{name:'B',files:[{path:'b.md',role:'prompt'}]}]:[])]}));
- const eventPath=join(o.cwd,'event.json');await writeFile(eventPath,JSON.stringify({repository:{default_branch:'main'}}));const annotations=[];let time=Date.parse('2026-12-18T20:00:00Z');const sleeps=[];const calls=[];
- const deps={env:{...o.env,CF_ACTION_TOKEN:token,CF_ACTION_FAIL_ON_NEW:failOnNew,GITHUB_WORKSPACE:workspace,GITHUB_EVENT_PATH:eventPath},target:mode==='daily'?{mode,branch:'main',sha:'abc123456789'}:{mode,number:7,headSha:'abc123456789',skip:null},github:createFakeGitHub(github),cli:{command:o.command,spawn:(...args)=>{calls.push(args);return spawn(...args);}},tempDir:o.cwd,now:()=>time,sleep:async n=>{time+=n;sleeps.push(n);},annotate:(kind,message)=>annotations.push({kind,message})};
- return {deps,annotations,calls,sleeps,gh:deps.github,workspace};
+ const eventPath=join(o.cwd,'event.json');await writeFile(eventPath,JSON.stringify({repository:{default_branch:'main'}}));const annotations=[],debug=[];let time=Date.parse('2026-12-18T20:00:00Z');const sleeps=[];const calls=[];
+ const deps={env:{...o.env,CF_ACTION_TOKEN:token,CF_ACTION_FAIL_ON_NEW:failOnNew,GITHUB_WORKSPACE:workspace,GITHUB_EVENT_PATH:eventPath},target:mode==='daily'?{mode,branch:'main',sha:'abc123456789'}:{mode,number:7,headSha:'abc123456789',skip:null},github:createFakeGitHub(github),cli:{command:o.command,spawn:(...args)=>{calls.push(args);return spawn(...args);}},tempDir:o.cwd,now:()=>time,sleep:async n=>{time+=n;sleeps.push(n);},annotate:(kind,message)=>kind==='debug'?debug.push(message):annotations.push({kind,message})};
+ return {deps,annotations,debug,calls,sleeps,gh:deps.github,workspace};
 }
 const oldIssue=async()=>({number:3,title:'Counterfact: agent check',userType:'Bot',body:renderIssue({previousBody:null,branch:'main',date:'December 17, 2026',agents:[await daily('A'),await daily('B')]})});
 
@@ -805,3 +805,5 @@ test('a counterfact.yml problem keeps earlier results in the reply and says why 
   assert.match(body, /Approval is missing/);
   assert.ok(body.indexOf("This check didn't run") < body.indexOf('Counterfact checked commit'));
 });
+test('a CLI that cannot start records the spawn code and exit code in a debug line',async()=>{const s=await setup({fixtures:['service-unreachable']});s.deps.cli.spawn=()=>{throw Object.assign(new Error('spawn npx ENOENT /secret'),{code:'ENOENT'});};assert.equal(await run(s.deps),0);assert.ok(s.debug.length>0);assert.ok(s.debug.every(line=>line==='Counterfact failure detail: step=analysis code=ENOENT'));});
+test('a failed comment records the GitHub status without its message',async()=>{const s=await setup();s.gh.createIssueComment=async()=>{throw new GitHubError(422,'Validation Failed cf_secret');};assert.equal(await run(s.deps),0);assert.match(s.debug.at(-1),/^Counterfact failure detail: step=comment name=GitHubError status=422 at=[a-z]+\.mjs:\d+$/);assert.doesNotMatch(s.debug.join('\n'),/cf_secret|Validation/);});

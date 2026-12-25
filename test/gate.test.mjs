@@ -77,7 +77,9 @@ test('gate errors fail closed before check concurrency', async t => {
   assert.equal(output.allowed, 'false');
   assert.equal(output.checkout, 'false');
   assert.equal(github.comments.length, 0);
-  assert.deepEqual(messages, [['warning', copy.unexpected('offline')]]);
+  assert.equal(messages.length, 2);
+  assert.match(messages[0][1], /^Counterfact failure detail: step=gate name=Error at=target\.mjs:\d+$/);
+  assert.deepEqual(messages[1], ['warning', copy.unexpected('offline')]);
 });
 
 test('gate mode replies to an authorized fork request without allowing the check', async t => {
