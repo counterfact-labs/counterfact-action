@@ -61,7 +61,7 @@ Pull request comment:
 | `newHeading` | `**New in this pull request**` | Approved |
 | `fixedHeading` | `**Fixed by this pull request**` | Approved |
 | `noNew` | `No new problems found in the agent's files.` | Approved |
-| `noBaseline` | `` `{branch}` has no recorded Counterfact check for this agent yet, so this list shows every finding in this pull request's version of the agent's files. `` | Approved |
+| `noBaseline` | `` `{branch}` has no recorded CI check for this agent yet, so this list shows every finding in this pull request's version of the agent's files. Comparisons with `{branch}` start after its first CI check, and a Counterfact CLI analysis of `{branch}` does not count as one. `` | Approved |
 | `staleBaseline` | ``This comparison uses the findings recorded for `{branch}` at commit `{shortSha}`. The agent's files on `{branch}` changed after that commit, so some findings listed as new or fixed may come from those later changes.`` | Approved |
 | `unavailable` | `Counterfact was unavailable; this pull request was not checked.` | Approved |
 | `resultUnreadableComment` | `Counterfact analyzed this agent, but the Action could not read the result. The workflow run's log links to the full results.` | Approved 2026-12-23 (Claude, under the December 18, 2026 wording delegation) |

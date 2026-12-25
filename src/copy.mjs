@@ -170,8 +170,8 @@ export const copy = Object.freeze({
   timedOut: "Counterfact did not finish within 15 minutes.",
   // Approved (Spec sentences retain their approved wording).
   checkedCommit: (shortSha) => `Counterfact checked commit \`${shortSha}\`.`,
-  // Approved (Spec sentences retain their approved wording).
-  noBaseline: (branch) => `\`${branch}\` has no recorded Counterfact check for this agent yet, so this list shows every finding in this pull request's version of the agent's files.`,
+  // Approved 2026-12-25 (Claude, under the December 18, 2026 wording delegation): Arya's E2E-6 decision B, CLI analyses are not CI checks.
+  noBaseline: (branch) => `\`${branch}\` has no recorded CI check for this agent yet, so this list shows every finding in this pull request's version of the agent's files. Comparisons with \`${branch}\` start after its first CI check, and a Counterfact CLI analysis of \`${branch}\` does not count as one.`,
   // Approved (Spec sentences retain their approved wording).
   staleBaseline: (branch, shortSha) => `This comparison uses the findings recorded for \`${branch}\` at commit \`${shortSha}\`. The agent's files on \`${branch}\` changed after that commit, so some findings listed as new or fixed may come from those later changes.`,
   // Approved (Spec sentences retain their approved wording).

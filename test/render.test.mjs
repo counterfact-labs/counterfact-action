@@ -83,7 +83,8 @@ test('the no-baseline Findings section renders an exact finding block', async ()
   agent.outcome.result.findings = [highFinding];
   assert.equal(comment([agent]), '<!-- counterfact-action -->\n\n## Counterfact\n\n' +
     'Counterfact checked commit `abc1234`.\n\n### Fern\n\n' +
-    "`main` has no recorded Counterfact check for this agent yet, so this list shows every finding in this pull request's version of the agent's files.\n\n" +
+    "`main` has no recorded CI check for this agent yet, so this list shows every finding in this pull request's version of the agent's files. " +
+    'Comparisons with `main` start after its first CI check, and a Counterfact CLI analysis of `main` does not count as one.\n\n' +
     '**Findings**\n\n' + highBlock);
 });
 test('the daily issue section renders an exact finding block', async () => {
@@ -174,7 +175,7 @@ test('headline titles from CLI results pass unchanged through the comment and is
   ]);
 });
 test('no new findings',async()=>assert.equal(comment([await report('pr-no-new')]).match(/No new problems found/g).length,1));
-test('no baseline lists all findings with the note',async()=>{const b=comment([await report('pr-no-baseline')]);assert.match(b,/`main` has no recorded/);assert.match(b,/Approval is missing/);assert.match(b,/Two rules conflict/);});
+test('no baseline lists all findings with the note',async()=>{const b=comment([await report('pr-no-baseline')]);assert.match(b,/`main` has no recorded CI check/);assert.match(b,/Approval is missing/);assert.match(b,/Two rules conflict/);});
 test('stale baseline names branch and SHA',async()=>{const r=await report('pr-new-and-fixed');r.staleBaseline={commit:'dead123456789'};assert.match(comment([r]),/`main` at commit `dead123`/);});
 test('unavailable uses the spec sentence',async()=>assert.match(comment([await report('service-unavailable')]),/Counterfact was unavailable; this pull request was not checked\./));
 test('missing monthly message uses the fallback and one Pacific reset sentence', async () => {
