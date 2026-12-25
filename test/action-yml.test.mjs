@@ -31,3 +31,12 @@ test('Action input descriptions use the approved wording and match the README ta
     assert.equal(row.split('|')[4].replaceAll('`', '').trim(), expected);
   }
 });
+
+// CI-43: the gate step fails on an invalid request, so no later job can read kind=invalid; the docs list only readable values.
+test('the kind output lists only values a later job can read, in action.yml and the README', () => {
+  const action = YAML.parse(readFileSync('action.yml', 'utf8'));
+  const expected = 'The request kind: daily, pull_request, or skip. An invalid request, such as a pull-request input that is not a number, fails the gate step with an error instead.';
+  assert.equal(action.outputs.kind.description, expected);
+  const row = readFileSync('README.md', 'utf8').split('\n').find(line => line.startsWith('| `kind` |'));
+  assert.equal(row, '| `kind` | The request kind: `daily`, `pull_request`, or `skip`. An invalid request, such as a `pull-request` input that is not a number, fails the gate step with an error instead. |');
+});

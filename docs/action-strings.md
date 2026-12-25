@@ -189,7 +189,7 @@ outputs:
     description: Whether the request is allowed to run a check, as true or false.
     value: ${{ steps.gate.outputs.allowed }}
   kind:
-    description: The request kind, daily, pull_request, skip, or invalid.
+    description: "The request kind: daily, pull_request, or skip. An invalid request, such as a pull-request input that is not a number, fails the gate step with an error instead."
     value: ${{ steps.gate.outputs.kind }}
   pull-request:
     description: The accepted pull request number, or an empty string.
@@ -337,7 +337,7 @@ To restore the previous refusal behavior, set `CF_ACTION_RUNOUT_ONCE: 'false'` i
 | Output | Meaning |
 |---|---|
 | `allowed` | Whether the request is allowed to run a check, as `true` or `false`. |
-| `kind` | The request kind, `daily`, `pull_request`, `skip`, or `invalid`. |
+| `kind` | The request kind: `daily`, `pull_request`, or `skip`. An invalid request, such as a `pull-request` input that is not a number, fails the gate step with an error instead. |
 | `pull-request` | The accepted pull request number, or an empty string. |
 
 The Action uses the workflow's own token, `github.token`, which needs `contents: read`, `issues: write`, and `pull-requests: write`.
