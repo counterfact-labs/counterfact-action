@@ -177,7 +177,7 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   agentCheckedAt: (shortSha, date) => `Counterfact checked commit \`${shortSha}\` on ${date}.`,
   // Approved (Spec sentences retain their approved wording).
-  unchangedNoSection: (shortSha, date) => `The agent's files have not changed since the check recorded at commit \`${shortSha}\` on ${date}. That check's findings are not listed here because this issue was created after it.`,
+  unchangedNoSection: (shortSha, date) => `The agent's files have not changed since the check recorded at commit \`${shortSha}\` on ${date}. That check's findings are not listed in this issue. They appear here after the agent's files change and Counterfact checks the agent again.`,
   // Approved (Spec sentences retain their approved wording).
   sectionStart: (encodedName) => `<!-- counterfact-agent:${encodedName} -->`,
   // Approved (Spec sentences retain their approved wording).

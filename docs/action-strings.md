@@ -78,7 +78,7 @@ Daily issue:
 | `issueIntro` | ``Counterfact checks `{branch}` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.`` | Approved |
 | `agentCheckedAt` | ``Counterfact checked commit `{shortSha}` on {date}.`` | Approved |
 | `noFindings` | `No problems found in the agent's files.` | Approved |
-| `unchangedNoSection` | ``The agent's files have not changed since the check recorded at commit `{shortSha}` on {date}. That check's findings are not listed here because this issue was created after it.`` | Approved |
+| `unchangedNoSection` | ``The agent's files have not changed since the check recorded at commit `{shortSha}` on {date}. That check's findings are not listed in this issue. They appear here after the agent's files change and Counterfact checks the agent again.`` | Approved |
 | `dailyUnavailable` | `The daily check on {date} could not run because Counterfact was unavailable.` | Approved |
 | `dailyNotChecked` | `The daily check on {date} did not run: ` with `CF_ACTION_RUNOUT_ONCE=false`, followed by the same reason, `runsResume`, and `planLink` as `prNotChecked`; default daily-limit output uses the server explanation and `planLink` when known | Approved template; changed default use is approved below |
 | `lastCheckNote` | ` The findings below are from the last check that ran.` (appended to the two lines above) | Approved template; changed default use is approved below |
