@@ -53,7 +53,7 @@ test('the CLI child environment is built explicitly and holds no GitHub or other
   const env = {
     PATH: '/usr/bin', HOME: '/home/runner', RUNNER_TEMP: '/tmp/runner', HTTPS_PROXY: 'http://proxy.example.test',
     CF_RELAY_URL: 'https://relay.example.test', COUNTERFACT_URL: 'https://console.example.test',
-    CF_ACTION_TOKEN: 'cfc1.secret', CF_ACTION_GITHUB_TOKEN: 'ghs_action', CF_ACTION_TARGET: '{}', CF_ACTION_FAIL_ON_NEW: 'true',
+    CF_ACTION_TOKEN: 'cfc1.secret', CF_ACTION_GITHUB_TOKEN: 'ghs_action', CF_ACTION_TARGET: '{}', CF_ACTION_FAIL_ON_NEW: 'true', CF_ACTION_RUNOUT_ONCE: 'false',
     GITHUB_TOKEN: 'ghs_env', GH_TOKEN: 'ghs_gh', GITHUB_PAT: 'ghp_pat', ACTIONS_RUNTIME_TOKEN: 'runtime', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc',
     NODE_AUTH_TOKEN: 'npm', NPM_TOKEN: 'npm', INPUT_TOKEN: 'cfc1.secret', ANTHROPIC_API_KEY: 'sk', CF_SOME_SECRET: 'x', COUNTERFACT_TOKEN: 'stale',
     GITHUB_REPOSITORY: 'team/repo', SSH_AUTH_SOCK: '/tmp/agent',
