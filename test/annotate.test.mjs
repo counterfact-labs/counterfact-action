@@ -7,3 +7,10 @@ test('failure detail names the step, class, codes, and source line, never the me
   assert.equal(failureDetail('analysis',{code:'ENOENT'},{exitCode:undefined}),'Counterfact failure detail: step=analysis code=ENOENT');
   assert.equal(failureDetail('run',Object.assign(new Error('x'),{code:'has spaces and cf_secret'})),'Counterfact failure detail: step=run name=Error');
 });
+test('a log line is plain job output, not a workflow command, and cannot start one',()=>{let output='';annotate('log','Counterfact failure detail: step=run\n::error::injected',s=>{output+=s;});assert.equal(output,'Counterfact failure detail: step=run%0A::error::injected\n');});
+test('failure detail drops token-shaped, path-shaped, and message-shaped field values',()=>{
+  const error=Object.assign(new Error('x'),{code:'ghs_AbC123xyz',status:'422'});error.name='cf_live_123';
+  assert.equal(failureDetail('run',error),'Counterfact failure detail: step=run');
+  assert.equal(failureDetail('analysis',{code:'/home/runner/work/a.txt'},{exitCode:1.5}),'Counterfact failure detail: step=analysis');
+  assert.equal(failureDetail('analysis',{code:'ERR_INVALID_ARG_TYPE'},{exitCode:127}),'Counterfact failure detail: step=analysis code=ERR_INVALID_ARG_TYPE exitCode=127');
+});

@@ -41,7 +41,7 @@ export async function run(deps) {
     try { await upsertComment(github, { number: target.number, body: redact(body), refusal, hasResults, oncePerPeriod, unchecked: unchecked === null ? null : redact(unchecked) }); return 0; }
     catch (error) {
       if (error.status === 403) { annotate('error', copy.commentPermission); return 1; }
-      annotate('debug', failureDetail('comment', error));
+      annotate('log', failureDetail('comment', error));
       annotate('warning', copy.commentFailed(error.message)); return 0;
     }
   }
@@ -63,7 +63,7 @@ export async function run(deps) {
     try { credential = hasFiles ? await resolveCredential(env, { fetch: deps.fetch }) : { status: 'empty', source: 'none' }; }
     catch (error) {
       if (error instanceof OidcPermissionError) { annotate('error', copy.idTokenPermission); return 1; }
-      annotate('debug', failureDetail('sign_in', error));
+      annotate('log', failureDetail('sign_in', error));
       annotate('warning', copy.signInUnavailable(error.message)); return 0;
     }
     if (credential.status === 'not_connected') {
@@ -74,7 +74,7 @@ export async function run(deps) {
       try { await publishConnectIssue(github, url, oncePerPeriod); }
       catch (error) {
         if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
-        annotate('debug', failureDetail('connect_issue', error));
+        annotate('log', failureDetail('connect_issue', error));
         annotate('warning', copy.issueFailed(target.branch, error.message));
       }
       return 0;
@@ -100,7 +100,7 @@ export async function run(deps) {
           const raw = await runCli({ command: cli.command, spawn: cli.spawn, args: cliArgs({ workspace: env.GITHUB_WORKSPACE, proposalPath, mode }), env: childEnv, cwd: tempDir, timeoutMs: Math.min(900_000, remaining) });
           if (raw.timedOut && remaining < 900_000) return timeLimit;
           const classified = classify(raw);
-          if (classified.kind === 'service' && !raw.timedOut) annotate('debug', failureDetail('analysis', { code: raw.spawnError }, { exitCode: raw.exitCode ?? undefined }));
+          if (classified.kind === 'service' && !raw.timedOut) annotate('log', failureDetail('analysis', { code: raw.spawnError }, { exitCode: raw.exitCode ?? undefined }));
           return classified.kind === 'service' && now() >= deadline ? timeLimit : classified;
         }, { now, sleep: milliseconds => sleep(Math.min(milliseconds, Math.max(0, deadline - now()))) });
       }
@@ -123,7 +123,7 @@ export async function run(deps) {
         await publishIssue(github, { previous, body: body === null ? null : redact(body), clean, runsExhausted: refused?.runsExhausted ?? false, oncePerPeriod });
       } catch (error) {
         if (error.status === 403) { annotate('error', copy.issuePermission); return 1; }
-        annotate('debug', failureDetail('daily_issue', error));
+        annotate('log', failureDetail('daily_issue', error));
         annotate('warning', copy.issueFailed(branch, error.message));
       }
       return inputFailed ? 1 : 0;
@@ -151,13 +151,13 @@ export async function run(deps) {
     return inputFailed || commentFailed || failOnNew ? 1 : 0;
   } catch (error) {
     if (error instanceof ConfigError) {
-      if (error.cause instanceof Error) annotate('debug', failureDetail('agent_files', error.cause));
+      if (error.cause instanceof Error) annotate('log', failureDetail('agent_files', error.cause));
       annotate('error', error.message);
       // A requested check runs outside the pull request's checks, so its reply is the only place the requester sees the problem.
       if (target.mode === 'pull_request') await comment(renderConfigErrorComment(error.message), null, false, configErrorNotice(error.message));
       return 1;
     }
-    annotate('debug', failureDetail('run', error));
+    annotate('log', failureDetail('run', error));
     annotate('warning', copy.unexpected(error.message)); return 0;
   }
 }
