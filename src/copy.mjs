@@ -176,8 +176,8 @@ export const copy = Object.freeze({
   issueIntro: (branch) => `Counterfact checks \`${branch}\` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.`,
   // Approved (Spec sentences retain their approved wording).
   agentCheckedAt: (shortSha, date) => `Counterfact checked commit \`${shortSha}\` on ${date}.`,
-  // Approved (Spec sentences retain their approved wording).
-  unchangedNoSection: (shortSha, date) => `The agent's files have not changed since the check recorded at commit \`${shortSha}\` on ${date}. That check's findings are not listed here because this issue was created after it.`,
+  // Approved (Claude, under the December 18, 2026 wording delegation).
+  unchangedNoSection: (shortSha, date) => `The agent's files have not changed since the check recorded at commit \`${shortSha}\` on ${date}. That check's findings are not listed in this issue. They appear here after the agent's files change and Counterfact checks the agent again.`,
   // Approved (Spec sentences retain their approved wording).
   sectionStart: (encodedName) => `<!-- counterfact-agent:${encodedName} -->`,
   // Approved (Spec sentences retain their approved wording).
