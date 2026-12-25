@@ -73,8 +73,8 @@ test('runCli passes only the given environment, not the Action process environme
 });
 
 test('the Action pins one exact CLI version', () => {
-  assert.equal(CLI_VERSION, '0.4.11');
-  assert.equal(CLI_PACKAGE, '@counterfact-labs/cli@0.4.11');
+  assert.equal(CLI_VERSION, '0.4.16');
+  assert.equal(CLI_PACKAGE, '@counterfact-labs/cli@0.4.16');
 });
 
 test('writeProposal expands folders using the repository root and preserves explicit roles', async () => {
