@@ -26,7 +26,7 @@ test('first monthly refusal opens an issue even without findings', async () => {
   assert.equal(await run(s.deps), 0);
   assert.equal(s.gh.issues.length, 1);
   assert.equal(s.gh.issues[0].state, 'open');
-  assert.ok(s.gh.issues[0].body.includes("Tonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific."));
+  assert.ok(s.gh.issues[0].body.includes("The daily check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific."));
   assert.doesNotMatch(s.gh.issues[0].body, /findings below/);
   assert.equal(issueWrites(s.gh).length, 1);
 });

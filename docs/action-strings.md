@@ -398,13 +398,13 @@ Runtime wording and presentation (pull request fallbacks use `This check didn't 
 
 | Item | Exact text or change | Status |
 |---|---|---|
-| Nightly allowance template (`tonightNotChecked`) | `Tonight's check didn't run: {server message}` | Approved 2026-12-21 (Claude, by principle) |
+| Nightly allowance template (`tonightNotChecked`) | `The daily check didn't run: {server message}` | Approved 2026-12-25 (Claude, under the December 18, 2026 wording delegation; was "Tonight's check didn't run", which a run by hand also showed, CI-39) |
 | Pull request allowance template (`requestedNotChecked`) | `This check didn't run: {server message}` | Approved 2026-12-21 (Claude, by principle) |
-| Current nightly server example | `Tonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific.` | Approved 2026-12-21 (Claude, by principle) |
+| Current nightly server example | `The daily check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific.` | Approved 2026-12-21 (Claude, by principle) |
 | Current pull request server example | `This check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific.` | Approved 2026-12-21 (Claude, by principle) |
-| Older nightly server example | `Tonight's check didn't run: this account has used its 3 runs for this month. Runs are available again on Jan 1.` | Approved 2026-12-21 (Claude, by principle) |
-| Monthly fallback without reset | `Tonight's check didn't run: the account has used all its Counterfact runs for this period.` | Approved 2026-12-21 (Claude, by principle) |
-| Monthly fallback with reset | `Tonight's check didn't run: the account has used all its Counterfact runs for this period. Runs are available again on {resetTime} Pacific.` | Approved 2026-12-21 (Claude, by principle) |
+| Older nightly server example | `The daily check didn't run: this account has used its 3 runs for this month. Runs are available again on Jan 1.` | Approved 2026-12-21 (Claude, by principle) |
+| Monthly fallback without reset | `The daily check didn't run: the account has used all its Counterfact runs for this period.` | Approved 2026-12-21 (Claude, by principle) |
+| Monthly fallback with reset | `The daily check didn't run: the account has used all its Counterfact runs for this period. Runs are available again on {resetTime} Pacific.` | Approved 2026-12-21 (Claude, by principle) |
 | Daily-limit server example | `The daily check on {date} did not run: this account has used today's run, and the Free plan includes 1 run a day. Runs are available again on {resetTime} Pacific.` | Approved 2026-12-21 (Claude, by principle) |
 | Daily-limit fallback | `The daily check on {date} did not run: the account has used today's Counterfact run.` followed by `runsResume` when known | Approved 2026-12-21 (Claude, by principle) |
 | Older daily-limit fallback | `The daily check on {date} did not run: the account's daily Counterfact limit was reached.` followed by `runsResume` when known | Approved 2026-12-21 (Claude, by principle) |

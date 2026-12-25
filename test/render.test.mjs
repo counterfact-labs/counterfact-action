@@ -181,7 +181,7 @@ test('missing monthly message uses the fallback and one Pacific reset sentence',
   const output = await fixture('out-of-runs');
   delete output.stdout.error.message;
   const outcome = classify({ ...output, stdout: JSON.stringify(output.stdout) });
-  assert.equal(renderNotChecked(outcome, "Tonight's check didn't run: "), "Tonight's check didn't run: the account has used all its Counterfact runs for this period. Runs are available again on January 1 at 12:00 AM Pacific." + planLink);
+  assert.equal(renderNotChecked(outcome, "The daily check didn't run: "), "The daily check didn't run: the account has used all its Counterfact runs for this period. Runs are available again on January 1 at 12:00 AM Pacific." + planLink);
 });
 for (const [code, reason] of [['daily_run_limit', "the account has used today's Counterfact run."], ['beta_daily_limit', "the account's daily Counterfact limit was reached."]]) test(`${code} has its own fallback reason`, () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { class: 'out_of_runs', code } }) });
@@ -191,14 +191,14 @@ test('names, branch, file paths, and model text are inert',async()=>{const r=awa
 test('a shared refusal is reported once for multiple agents',async()=>{const b=comment([await report('out-of-runs','First'),await report('out-of-runs','Second')]);assert.equal((b.match(/This check didn't run:/g)||[]).length,1);assert.equal([...b.matchAll(/\]\(https/g)].length,1);});
 
 test('refusal rendering uses the server message and formats daylight saving time in Pacific', () => {
-  const body = renderNotChecked(classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { code: 'runs_exhausted', message: 'This account has used its 25 runs for this billing period. Runs are available again on July 15 at 10:30 AM Pacific.', resetsAt: '2027-07-15T17:30:00Z' } }) }), "Tonight's check didn't run: ");
-  assert.equal(body, "Tonight's check didn't run: this account has used its 25 runs for this billing period. Runs are available again on July 15 at 10:30 AM Pacific.");
+  const body = renderNotChecked(classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { code: 'runs_exhausted', message: 'This account has used its 25 runs for this billing period. Runs are available again on July 15 at 10:30 AM Pacific.', resetsAt: '2027-07-15T17:30:00Z' } }) }), "The daily check didn't run: ");
+  assert.equal(body, "The daily check didn't run: this account has used its 25 runs for this billing period. Runs are available again on July 15 at 10:30 AM Pacific.");
 });
 
 for (const message of [undefined, null, '', '   ', 42]) test(`a missing or unusable server message falls back to the code: ${JSON.stringify(message)}`, () => {
   const output = { exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { class: 'out_of_runs', code: 'runs_exhausted', message } }) };
-  const body = renderNotChecked(classify(output), "Tonight's check didn't run: ");
-  assert.equal(body, "Tonight's check didn't run: the account has used all its Counterfact runs for this period.");
+  const body = renderNotChecked(classify(output), "The daily check didn't run: ");
+  assert.equal(body, "The daily check didn't run: the account has used all its Counterfact runs for this period.");
 });
 
 test('server refusal text cannot mention people, inject markers, or create links', () => {
@@ -286,7 +286,7 @@ for (const [name, sentence] of [
 
 test('a server message without a reset sentence is kept as supplied', () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message: 'This account has used its 30 runs for this billing period.', resetsAt: '2027-07-15T17:30:00Z' } }) });
-  assert.equal(renderNotChecked(outcome, "Tonight's check didn't run: "), "Tonight's check didn't run: this account has used its 30 runs for this billing period.");
+  assert.equal(renderNotChecked(outcome, "The daily check didn't run: "), "The daily check didn't run: this account has used its 30 runs for this billing period.");
 });
 
 test('a partly checked PR names the refused agents beside the notice', async () => {
