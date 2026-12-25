@@ -18,7 +18,8 @@ export function parseConfig(text, workspace = process.cwd(), env = process.env) 
   const picking = env.CF_CI_FILE_PICKING !== '0';
   let config;
   try { config = YAML.parse(text, { prettyErrors: true, uniqueKeys: true, maxAliasCount: 50 }); }
-  catch (error) { fail(copy.configSyntax(error.message.split('\n')[0])); }
+  // The parser's first line ends with a colon that introduces its code excerpt, which is not shown.
+  catch (error) { fail(copy.configSyntax(error.message.split('\n')[0].replace(/[\s:]+$/, '').replace(/[^.!?]$/, '$&.'))); }
   if (!object(config) || config.version !== 1) fail(copy.configVersion);
   keys(config, ['version', 'agents'], 'the top level');
   if (!Array.isArray(config.agents) || !config.agents.length) fail(copy.configAgents);

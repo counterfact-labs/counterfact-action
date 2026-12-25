@@ -6,6 +6,11 @@ import { join } from 'node:path';
 import { parseConfig, ConfigError, assertFilesExist, loadConfig } from '../src/config.mjs';
 const good = {version:1, agents:[{name:'A',files:[{path:'./a.md',role:'prompt'}]}]};
 const text = x => JSON.stringify(x);
+// CI-45: the parser's first line ends with a colon before its code excerpt, so the sentence must end cleanly before the next one starts.
+test('a YAML error reads as one sentence before "Fix the syntax"', () => {
+  assert.throws(() => parseConfig('version: 1\nagents: [1\n'), error => error instanceof ConfigError
+    && error.message === 'counterfact.yml could not be read as YAML: Flow sequence in block collection must be sufficiently indented and end with a ] at line 3, column 1. Fix the syntax, then run the check again.');
+});
 test('parses the spec example and normalizes paths', () => assert.deepEqual(parseConfig(text(good)), {agents:[{name:'A',files:[{path:'a.md',role:'prompt'}]}]}));
 const cases = [
  ['YAML','version: [1', /could not be read as YAML: .+ Fix the syntax/],

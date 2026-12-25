@@ -88,7 +88,7 @@ Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 | ID | Kind | Text | Status |
 |---|---|---|---|
 | `configMissing` | error | `counterfact.yml was not found at the repository root. Add it with each agent's name and files, as shown in the Counterfact Action's README.` | Approved |
-| `configSyntax` | error | `counterfact.yml could not be read as YAML: {parserMessage} Fix the syntax, then run the check again.` | Approved |
+| `configSyntax` | error | `counterfact.yml could not be read as YAML: {parserMessage}. Fix the syntax, then run the check again.` ({parserMessage} is the parser's first line without its closing colon) | Approved; punctuation fixed 2026-12-25 (Claude, under the December 18, 2026 wording delegation, CI-45) |
 | `configVersion` | error | `counterfact.yml must contain version: 1.` | Approved |
 | `configAgents` | error | `counterfact.yml needs an agents list with at least one agent.` | Approved |
 | `configUnknownKey` | error | `counterfact.yml has an unknown key "{key}" in {where}. Remove it or correct its spelling.` | Approved |
