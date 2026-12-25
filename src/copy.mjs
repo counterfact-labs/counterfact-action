@@ -76,8 +76,10 @@ export const copy = Object.freeze({
   dailyUnavailable: (date) => `The daily check on ${date} could not run because Counterfact was unavailable.`,
   // Approved (Spec sentences retain their approved wording).
   dailyNotChecked: (date) => `The daily check on ${date} did not run: `,
-  // Approved 2026-12-21 (Claude, by principle): nightly allowance prefix.
-  tonightNotChecked: "Tonight's check didn't run: ",
+  // Approved 2026-12-25 (Claude, under the December 18, 2026 wording delegation): allowance prefix with no time of day, since a run by hand also shows it (CI-39).
+  tonightNotChecked: "The daily check didn't run: ",
+  // The prefix that Action releases before December 25, 2026 wrote; an open issue may still carry it.
+  legacyTonightNotChecked: "Tonight's check didn't run: ",
   // Approved 2026-12-21 (Claude, by principle): pull request allowance prefix.
   requestedNotChecked: "This check didn't run: ",
   // Approved (Spec sentences retain their approved wording).

@@ -35,8 +35,9 @@ export function currentRefusalNotice(body, date, now) {
   const paragraphs = header.split('\n\n');
   const daily = paragraphs.find(part => part.startsWith(copy.dailyNotChecked(date)));
   if (daily) return daily;
-  const notice = paragraphs.find(part => part.startsWith(copy.tonightNotChecked));
-  if (!notice) return null;
+  const found = paragraphs.find(part => part.startsWith(copy.tonightNotChecked) || part.startsWith(copy.legacyTonightNotChecked));
+  if (!found) return null;
+  const notice = found.startsWith(copy.legacyTonightNotChecked) ? copy.tonightNotChecked + found.slice(copy.legacyTonightNotChecked.length) : found;
   const marker = refusalMarkers(header).filter(marker => !keyOf(marker).startsWith('daily:')).at(-1);
   const key = marker ? keyOf(marker) : '';
   const active = key.startsWith('period:') ? Date.parse(key.slice(7)) > now : key === `month:${monthOf(date)}`;
