@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import { classify } from '../src/cli.mjs';import { fixture } from './helpers/cli.mjs';import { renderComment,renderFindings,renderNotChangedComment,renderForkComment,renderNotChecked,fitToLimit } from '../src/render.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import { classify } from '../src/cli.mjs';import { fixture } from './helpers/cli.mjs';import { renderComment,renderFindings,renderNotChangedComment,renderForkComment,renderNotChecked, plainNotChecked,fitToLimit } from '../src/render.mjs';
 import { renderIssue } from '../src/issue.mjs';
 export async function report(name,label='Counterfact skill'){const f=await fixture(name);return {name:label,outcome:classify({...f,stdout:typeof f.stdout==='string'?f.stdout:JSON.stringify(f.stdout)}),staleBaseline:null};}
 const comment=agents=>renderComment({shortSha:'abc1234',branch:'main',agents});
@@ -406,4 +406,14 @@ test('a refused agent keeps its own heading when another agent had an input erro
   const body = comment([await report('input-empty-token', 'A'), await report('out-of-runs', 'B')]);
   assert.match(body, /### A\n\nCounterfact could not check A: /);
   assert.match(body, /### B\n\nThis check didn't run: /);
+});
+
+// CI-40: the job annotation is plain text; it must name the plan link once, not "choose a plan. Choose a plan: {url}".
+for (const [message, expected] of [
+  ["This account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan. Choose a plan: https://console.example/plan",
+    "this account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan: https://console.example/plan"],
+  ['This allowance is exhausted.', 'this allowance is exhausted. Choose a plan: https://console.example/plan'],
+]) test(`the plain refusal text links the plan once: ${message.slice(-50)}`, () => {
+  const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message, planUrl: 'https://console.example/plan' } }) });
+  assert.equal(plainNotChecked(outcome), expected);
 });

@@ -807,3 +807,11 @@ test('a counterfact.yml problem keeps earlier results in the reply and says why 
 });
 test('a CLI that cannot start records the spawn code and exit code in a debug line',async()=>{const s=await setup({fixtures:['service-unreachable']});s.deps.cli.spawn=()=>{throw Object.assign(new Error('spawn npx ENOENT /secret'),{code:'ENOENT'});};assert.equal(await run(s.deps),0);assert.ok(s.debug.length>0);assert.ok(s.debug.every(line=>line==='Counterfact failure detail: step=analysis code=ENOENT'));});
 test('a failed comment records the GitHub status without its message',async()=>{const s=await setup();s.gh.createIssueComment=async()=>{throw new GitHubError(422,'Validation Failed cf_secret');};assert.equal(await run(s.deps),0);assert.match(s.debug.at(-1),/^Counterfact failure detail: step=comment name=GitHubError status=422 at=[a-z]+\.mjs:\d+$/);assert.doesNotMatch(s.debug.join('\n'),/cf_secret|Validation/);});
+
+// CI-40: the job annotation names the plan link once, in plain text.
+test('a refusal annotation names the plan link once', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-run-limit'] });
+  assert.equal(await run(s.deps), 0);
+  const warning = s.annotations.find(a => a.message.startsWith('Counterfact did not check A:'));
+  assert.equal(warning.message, "Counterfact did not check A: this account has used today's run, and the Free plan includes 1 run a day. Runs are available again on January 1 at 12:00 AM Pacific. Choose a plan: https://app.counterfactlabs.example/plan");
+});
