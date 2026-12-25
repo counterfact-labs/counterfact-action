@@ -41,7 +41,7 @@ export async function expandAgentFiles(agent, workspace, fs = defaultFs) {
     try {
       if (await crossesLink(file.path)) continue;
       await walk(file.path, found);
-    } catch { throw new ConfigError(copy.configFileMissing(agent.name, file.path)); }
+    } catch (error) { throw new ConfigError(copy.configFileMissing(agent.name, file.path), { cause: error }); }
     for (const relative of found.sort()) if (!explicit.has(relative)) add({ path: relative, role: 'other', source: 'folder' });
   }
   return files;

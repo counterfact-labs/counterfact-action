@@ -3,7 +3,7 @@ import { httpsUrl } from './cli.mjs';
 export const OIDC_AUDIENCE = 'https://counterfactlabs.com';
 export const DEFAULT_SERVICE_URL = 'https://app.counterfactlabs.com';
 export class OidcPermissionError extends Error {}
-export class OidcServiceError extends Error {}
+export class OidcServiceError extends Error { name = 'OidcServiceError'; }
 
 /** GitHub exposes the request URL and token only when the workflow grants id-token: write. */
 export async function requestIdToken(env, { fetch: request = globalThis.fetch, timeoutMs = 15_000 } = {}) {
@@ -13,7 +13,7 @@ export async function requestIdToken(env, { fetch: request = globalThis.fetch, t
   target.searchParams.set('audience', OIDC_AUDIENCE);
   const response = await request(target.href, { headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json', 'User-Agent': 'counterfact-action' }, signal: AbortSignal.timeout(timeoutMs) });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || typeof data.value !== 'string' || !data.value) throw new OidcServiceError(`GitHub did not issue an identity token (HTTP ${response.status}).`);
+  if (!response.ok || typeof data.value !== 'string' || !data.value) throw Object.assign(new OidcServiceError(`GitHub did not issue an identity token (HTTP ${response.status}).`), { status: response.status });
   return data.value;
 }
 
@@ -31,7 +31,7 @@ export async function exchangeIdToken(idToken, env, { fetch: request = globalThi
     const connectUrl = httpsUrl(data.connectUrl);
     if (connectUrl) return { status: 'not_connected', connectUrl };
   }
-  throw new OidcServiceError(typeof data.error === 'string' ? data.error : `Counterfact sign-in failed (HTTP ${response.status}).`);
+  throw Object.assign(new OidcServiceError(typeof data.error === 'string' ? data.error : `Counterfact sign-in failed (HTTP ${response.status}).`), { status: response.status });
 }
 
 /** A saved secret keeps working unchanged; without one, the workflow signs in with GitHub's identity token. */

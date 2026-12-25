@@ -8,7 +8,7 @@ import { copy } from './copy.mjs';
 export class ConfigError extends Error {}
 // The CLI's proposal schema accepts paths of at most 512 characters.
 const MAX_PATH_LENGTH = 512;
-const fail = message => { throw new ConfigError(message); };
+const fail = (message, cause = undefined) => { throw new ConfigError(message, { cause }); };
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function keys(value, allowed, where) {
   for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(copy.configUnknownKey(key, where));
@@ -44,7 +44,7 @@ export function parseConfig(text, workspace = process.cwd(), env = process.env) 
       let folder = false;
       if (picking) {
         try { folder = statSync(path.join(workspace, normalized)).isDirectory(); }
-        catch { if (file.role === undefined) fail(copy.configFileMissing(name, normalized)); }
+        catch (error) { if (file.role === undefined) fail(copy.configFileMissing(name, normalized), error); }
       }
       if (!folder && !['prompt', 'tools', 'model-calling code', 'config', 'other'].includes(file.role)) fail(copy.configRole(value, name, file.role));
       if (paths.has(normalized)) fail(copy.configDuplicatePath(name, normalized));
@@ -64,8 +64,8 @@ export async function loadConfig(workspace, read = readFile, env = process.env) 
 export function assertFilesExist(agents, workspace, exists = existsSync) {
   for (const agent of agents) for (const file of agent.files) {
     const fullPath = path.join(workspace, file.path);
-    let regular = false;
-    try { regular = exists(fullPath) && (file.folder ? statSync(fullPath).isDirectory() : statSync(fullPath).isFile()); } catch { /* Missing or unreadable file. */ }
-    if (!regular) fail(copy.configFileMissing(agent.name, file.path));
+    let regular = false, cause;
+    try { regular = exists(fullPath) && (file.folder ? statSync(fullPath).isDirectory() : statSync(fullPath).isFile()); } catch (error) { cause = error; }
+    if (!regular) fail(copy.configFileMissing(agent.name, file.path), cause);
   }
 }
