@@ -147,7 +147,7 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   noAgentFiles: "No agent files changed",
   // Approved (Spec sentences retain their approved wording).
-  unsupportedEvent: (eventName) => `Counterfact checks once a day, on a /counterfact comment, or when the workflow is started by hand, so it ignored this ${eventName} event.`,
+  unsupportedEvent: (eventName) => `Counterfact checks once a day, when its workflow file changes on the default branch, on a /counterfact comment, or when the workflow is started by hand, so it ignored this ${eventName} event.`,
   // Approved (Spec sentences retain their approved wording).
   notPullRequest: "/counterfact works only in pull request comments.",
   // Approved (Spec sentences retain their approved wording).

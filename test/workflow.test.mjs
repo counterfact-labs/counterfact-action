@@ -30,7 +30,8 @@ function concurrency(output, runId = '100') {
 
 test('README uses a gate job before check concurrency with one Action step per job', () => {
   const wf = workflow();
-  assert.deepEqual(Object.keys(wf.on).sort(), ['issue_comment', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual(Object.keys(wf.on).sort(), ['issue_comment', 'push', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual(wf.on.push, { paths: ['.github/workflows/counterfact.yml'] }, 'a push starts a check only when this workflow file changes, such as when setup lands');
   assert.equal(wf.on.schedule[0].cron, '23 10 * * *');
   assert.deepEqual(wf.on.issue_comment.types, ['created']);
   assert.deepEqual(wf.permissions, { contents: 'read', issues: 'write', 'pull-requests': 'write', 'id-token': 'write' });
@@ -109,6 +110,7 @@ test('every comment that mentions the command, and every other event, starts the
   }
   assert.equal(gateStarts('schedule', undefined), true);
   assert.equal(gateStarts('workflow_dispatch', undefined), true);
+  assert.equal(gateStarts('push', undefined), true);
 });
 
 
