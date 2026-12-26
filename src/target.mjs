@@ -2,6 +2,16 @@ import { copy } from './copy.mjs';
 export async function resolveTarget({ eventName, payload, defaultBranch, sha }, github) {
   let number;
   if (eventName === 'schedule') return { mode: 'daily', branch: defaultBranch, sha };
+  if (eventName === 'pull_request') {
+    const pull = payload.pull_request;
+    if (!['opened', 'reopened'].includes(payload.action)) return { mode: 'skip', notice: copy.unsupportedEvent(eventName) };
+    if (!pull?.head?.repo?.full_name || pull.head.repo.full_name !== pull.base?.repo?.full_name) return { mode: 'skip', notice: '' };
+    // GitHub's event payload has no filenames; an unavailable lookup silently skips this optional report.
+    const files = await github.listPullFiles(pull.number).catch(() => null);
+    if (files === null) return { mode: 'skip', notice: '' };
+    return files.some(path => path === 'counterfact.yml' || path === '.github/workflows/counterfact.yml')
+      ? { mode: 'skip', setupPrOpened: true } : { mode: 'skip', notice: copy.unsupportedEvent(eventName) };
+  }
   if (eventName === 'workflow_dispatch') {
     const input = payload.inputs?.['pull-request'] ?? '';
     if (input === '') return { mode: 'daily', branch: defaultBranch, sha: await github.branchHeadSha(defaultBranch) };
