@@ -36,7 +36,7 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
   else if (refused && !refusalShown) notice = renderNotChecked(refused.outcome, refused.outcome.runsExhausted ? copy.tonightNotChecked : copy.dailyNotChecked(date)) + (previous.size ? copy.lastCheckNote : '');
   // Legacy output lists both failures. Once-per-period notices take priority so
   // subsequent outages cannot replace them with a new dated line each night.
-  if (service && (!oncePerPeriod || !notice)) parts.push(copy.dailyUnavailable(date) + copy.lastCheckNote);
+  if (service && (!oncePerPeriod || !notice)) parts.push(copy.dailyUnavailable(date, copy.lastCheckNote));
   if (notice) parts.push(notice);
   for (const agent of agents) {
     const { outcome } = agent;

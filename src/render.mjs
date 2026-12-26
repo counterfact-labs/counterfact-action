@@ -1,4 +1,4 @@
-import { copy } from './copy.mjs';
+import { copy, failureMessage } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { httpsUrl } from './cli.mjs';
 export const MARKER = copy.marker;
@@ -157,7 +157,7 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     if (oncePerPeriod && outcome.kind === 'out_of_runs') continue;
     parts.push(copy.agentHeading(toInertText(agent.name)));
     // Say why an agent was not checked, so a rejected token cannot leave the reply empty.
-    if (outcome.kind === 'input') parts.push(toInertText(copy.cliInputError(agent.name, outcome.message)));
+    if (outcome.kind === 'input') parts.push(failureMessage(copy.cliInputError(agent.name, outcome.message), toInertText));
     if (outcome.kind === 'empty') parts.push(copy.noFilesToCheck);
     if (outcome.kind === 'service') parts.push(outcome.unreadableField ? copy.resultUnreadableComment : copy.unavailable);
     if (!oncePerPeriod && outcome.kind === 'out_of_runs') {
@@ -192,7 +192,7 @@ export function uncheckedNotice(agents) {
       : outcome.message === copy.runTimeLimit(name) ? outcome.message : copy.unavailableWarning(name, outcome.message));
     if (outcome.kind === 'input') lines.push(copy.cliInputError(name, outcome.message));
   }
-  const parts = lines.map(line => toInertText(line));
+  const parts = lines.map(line => failureMessage(line, toInertText));
   const refused = agents.find(agent => agent.outcome.kind === 'out_of_runs');
   if (refused) parts.push(renderNotChecked(refused.outcome, copy.requestedNotChecked));
   return parts.length ? [...parts, copy.lastCheckNote.trim()].join('\n\n') : null;
