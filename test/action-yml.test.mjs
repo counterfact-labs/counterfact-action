@@ -1,7 +1,16 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { readFileSync,readdirSync } from 'node:fs';import YAML from 'yaml';
 test('Action passes inputs only through env, pins actions, and checks out after the gate',()=>{const a=YAML.parse(readFileSync('action.yml','utf8'));assert.equal(a.runs.using,'composite');for(const step of a.runs.steps){if(step.uses)assert.match(step.uses,/@[0-9a-f]{40}$/);if(step.run)assert.doesNotMatch(step.run,/\$\{\{/);}const names=a.runs.steps.map(s=>s.id??s.uses?.split('@')[0]??'run');assert.ok(names.indexOf('gate')<names.indexOf('actions/checkout'));assert.equal(a.runs.steps.find(s=>s.uses?.startsWith('actions/checkout@')).if,"steps.gate.outputs.checkout == 'true'");assert.deepEqual(Object.keys(a.inputs).sort(),['fail-on-new','mode','token']);assert.equal(a.runs.steps.find(s=>s.id==='gate').env.CF_ACTION_GITHUB_TOKEN,'${{ github.token }}');assert.equal(a.runs.steps.at(-1).env.CF_ACTION_TOKEN,'${{ inputs.token }}');assert.match(a.runs.steps.find(s=>s.run?.includes('npm ci')).run,/--ignore-scripts/);assert.equal(a.runs.steps.find(s=>s.uses?.startsWith('actions/checkout@')).with['persist-credentials'],false);});
 test('repository contains only Action runtime, tests, development checks, and approval docs',()=>{const allowed=new Set(['src','test','docs','.github','action.yml','README.md','LICENSE','package.json','package-lock.json','.gitignore','jsconfig.json','eslint.config.mjs']);for(const f of readdirSync('.'))if(!['.git','.artifacts','node_modules','.agents','.aws','.codex'].includes(f))assert.ok(allowed.has(f),f);});
-test('README and Action metadata follow writing rules',()=>{for(const path of ['README.md','action.yml'])assert.doesNotMatch(readFileSync(path,'utf8'),/\u2014|\u2013|\b(very|really|actually|entirely|simply|just|extremely|highly)\b/i);assert.doesNotMatch(readFileSync('README.md','utf8').replace('https://app.counterfactlabs.com/api/ci/setup-started',''),/https?:\/\//);assert.equal(readdirSync('.').filter(f=>/^action\.ya?ml$/.test(f)).length,1);});
+test('README and Action metadata follow writing rules',()=>{for(const path of ['README.md','action.yml'])assert.doesNotMatch(readFileSync(path,'utf8'),/\u2014|\u2013|\b(very|really|actually|entirely|simply|just|extremely|highly)\b/i);assert.doesNotMatch(readFileSync('README.md','utf8').replace('https://app.counterfactlabs.com/api/ci/setup-started','').replace('https://github.com/counterfact-labs/counterfact-action/discussions',''),/https?:\/\//);assert.equal(readdirSync('.').filter(f=>/^action\.ya?ml$/.test(f)).length,1);});
+
+test('README setup links to Discussions once after the first-check paragraph', () => {
+  const readme = readFileSync('README.md', 'utf8');
+  const line = 'Questions or problems during setup: ask in [GitHub Discussions](https://github.com/counterfact-labs/counterfact-action/discussions).';
+  assert.equal(readme.split(line).length - 1, 1);
+  assert.ok(readme.includes(`With the GitHub identity token, that first check uses one run.\n\n${line}\n`));
+  assert.ok(readme.indexOf(line) > readme.indexOf('## Setup'));
+  assert.ok(readme.indexOf(line) < readme.indexOf('## Daily checks'));
+});
 
 test('gate mode exposes decision outputs and never runs the analysis entry point', () => {
   const action = YAML.parse(readFileSync('action.yml', 'utf8'));

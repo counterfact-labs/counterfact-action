@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { writeFile,readFile,mkdir,symlink } from 'node:fs/promises';import { spawn } from 'node:child_process';import { join } from 'node:path';
 import { run } from '../src/run.mjs';import { createFakeGitHub } from './helpers/fake-github.mjs';import { fakeOptions,fixture } from './helpers/cli.mjs';import { renderIssue,parseSections } from '../src/issue.mjs';import { daily } from './helpers/outcomes.mjs';import { GitHubError } from '../src/github.mjs';
+const discussionsHelp = 'Questions? Ask in GitHub Discussions: https://github.com/counterfact-labs/counterfact-action/discussions';
 async function setup({fixtures=['pr-new-and-fixed'],agents=1,mode='pull_request',github={},config,token='cf_secret_action',failOnNew='false'}={}){
  const o=await fakeOptions(fixtures);const workspace=join(o.cwd,'workspace');await mkdir(join(workspace,'skills/counterfact'),{recursive:true});await writeFile(join(workspace,'skills/counterfact/SKILL.md'),'prompt');await writeFile(join(workspace,'b.md'),'second prompt');
  await writeFile(join(workspace,'counterfact.yml'),config??JSON.stringify({version:1,agents:[{name:'A',files:[{path:'skills/counterfact/SKILL.md',role:'prompt'}]},...(agents>1?[{name:'B',files:[{path:'b.md',role:'prompt'}]}]:[])]}));
@@ -276,19 +277,19 @@ test('one changed daily agent updates only its section',async()=>{const old=awai
 test('daily refusal keeps previous section and status line',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-recorded-clean','daily-run-limit'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(parseSections(s.gh.issues[0].body).get('B'),parseSections(old.body).get('B'));assert.ok(s.gh.issues[0].body.includes("this account has used today's run, and the Free plan includes 1 run a day."));});
 test('superseded daily notices and keeps previous sections',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-superseded'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(s.gh.issues[0].body,old.body);assert.equal(s.annotations[0].message,'A later check of A on main was already recorded, so this check was saved without replacing it.');});
 test('issue 403 fails with permission fix',async()=>{const s=await setup({mode:'daily',fixtures:['daily-recorded']});s.gh.createIssue=async()=>{throw new GitHubError(403,'denied');};assert.equal(await run(s.deps),1);assert.match(s.annotations.at(-1).message,/issues: write/);});
-test('unexpected exception warns and succeeds',async()=>{const s=await setup();s.gh.listPullFiles=async()=>{throw new TypeError('broken');};assert.equal(await run(s.deps),0);assert.deepEqual(s.annotations,[{kind:'warning',message:'The Counterfact Action stopped unexpectedly, so nothing was checked: broken'}]);});
+test('unexpected exception warns and succeeds',async()=>{const s=await setup();s.gh.listPullFiles=async()=>{throw new TypeError('broken');};assert.equal(await run(s.deps),0);assert.deepEqual(s.annotations,[{kind:'warning',message:'The Counterfact Action stopped unexpectedly, so nothing was checked: broken' + ' ' + discussionsHelp}]);});
 test('token is redacted from annotations and rendered text',async()=>{for(const mode of ['pull_request','daily']){const s=await setup({mode,fixtures:[mode==='daily'?'daily-recorded':'pr-new-and-fixed']});const p=join(s.deps.tempDir,'token-fixture.json');const f=JSON.parse(await readFile(s.deps.env.CF_FAKE_CLI_FIXTURES,'utf8'));f.stdout.findings[0].title='contains '+s.deps.env.CF_ACTION_TOKEN;await writeFile(p,JSON.stringify(f));s.deps.env.CF_FAKE_CLI_FIXTURES=p;assert.equal(await run(s.deps),0);assert.doesNotMatch(JSON.stringify([s.annotations,s.gh.comments,s.gh.issues]),/cf_secret_action/);assert.doesNotMatch((s.gh.comments[0]?.body??s.gh.issues[0]?.body??'').replaceAll('\\','').replaceAll('\u2060',''),/cf_secret_action/,'the visible Markdown must not contain the token');}});
 for (const mode of ['daily', 'pull_request']) test(`${mode}: exhausted time limit warns for each unchecked agent and succeeds`,async()=>{
  const s=await setup({mode,agents:2,fixtures:['service-unavailable'],github:{pullFiles:['skills/counterfact/SKILL.md','b.md']}});let clock=Date.parse('2026-12-18T20:00:00Z');s.deps.now=()=>clock;
  s.deps.cli.spawn=(...args)=>{s.calls.push(args);clock+=26*60_000;return spawn(...args);};
- assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);assert.deepEqual(s.annotations,[{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so A was not checked."},{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so B was not checked."}]);// A daily check with no findings opens no issue; the warnings above still show on the run.
+ assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);assert.deepEqual(s.annotations,[{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so A was not checked." + ' ' + discussionsHelp},{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so B was not checked." + ' ' + discussionsHelp}]);// A daily check with no findings opens no issue; the warnings above still show on the run.
  assert.equal(mode==='daily'?s.gh.issues.length:s.gh.comments.length,mode==='daily'?0:1);
 });
 test('retry backoff does not cross the overall analysis deadline',async()=>{
  const config=JSON.stringify({version:1,agents:['A','B','C'].map(name=>({name,files:[{path:'b.md',role:'prompt'}]}))});
  const s=await setup({mode:'daily',config,fixtures:['daily-recorded','daily-recorded','service-unavailable']});const start=Date.parse('2026-12-18T20:00:00Z');let clock=start;const advances=[900000,598000,1000];s.deps.now=()=>clock;
  s.deps.cli.spawn=(...args)=>{clock+=advances[s.calls.length]??0;s.calls.push(args);return spawn(...args);};s.deps.sleep=async n=>{s.sleeps.push(n);clock+=n;};
- assert.equal(await run(s.deps),0);assert.equal(s.calls.length,3);assert.deepEqual(s.sleeps,[1000]);assert.equal(clock-start,25*60_000);assert.deepEqual(s.annotations.at(-1),{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so C was not checked."});
+ assert.equal(await run(s.deps),0);assert.equal(s.calls.length,3);assert.deepEqual(s.sleeps,[1000]);assert.equal(clock-start,25*60_000);assert.deepEqual(s.annotations.at(-1),{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so C was not checked." + ' ' + discussionsHelp});
 });
 test('a CLI stopped by the remaining overall time reports the 25-minute warning', async t => {
   const s = await setup({ mode: 'daily', agents: 2, fixtures: ['daily-recorded'] });
@@ -308,7 +309,7 @@ test('a CLI stopped by the remaining overall time reports the 25-minute warning'
   assert.deepEqual(s.sleeps, []);
   assert.deepEqual(s.annotations, [
     { kind: 'notice', message: 'Counterfact recorded a check of A on main.' },
-    { kind: 'warning', message: "Counterfact reached this check's 25-minute time limit, so B was not checked." },
+    { kind: 'warning', message: "Counterfact reached this check's 25-minute time limit, so B was not checked." + ' ' + discussionsHelp },
   ]);
   assert.equal(s.gh.issues.length, 1);
 });
@@ -332,7 +333,7 @@ test('a CLI that cannot be installed fails the job loudly before any analysis', 
   assert.equal(resolves.length, 3);
   assert.equal(s.calls.length, 3);
   assert.deepEqual(s.sleeps, [15000, 30000]);
-  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.16 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.' }]);
+  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.16 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry. ' + discussionsHelp }]);
   assert.equal(s.gh.issues.length, 0);
 });
 
@@ -431,7 +432,7 @@ test('without a secret or id-token permission the job fails and names the line t
   const s = await setup({ token: '' });
   assert.equal(await run(s.deps), 1);
   assert.equal(s.calls.length, 0);
-  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'Counterfact could not sign in because the workflow cannot request a GitHub identity token. Add id-token: write under permissions in the workflow file.' }]);
+  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'Counterfact could not sign in because the workflow cannot request a GitHub identity token. Add id-token: write under permissions in the workflow file.' + ' ' + discussionsHelp }]);
 });
 
 test('a connected repository runs the CLI with the exchanged credential, masked and redacted', async () => {
@@ -476,7 +477,7 @@ test('a failed sign-in warns and succeeds without running', async () => {
   s.deps.fetch = async url => url.startsWith('https://pipelines.example.test/') ? Response.json({ value: 'jwt' }) : Response.json({ error: 'The GitHub Actions token was not accepted.' }, { status: 401 });
   assert.equal(await run(s.deps), 0);
   assert.equal(s.calls.length, 0);
-  assert.deepEqual(s.annotations, [{ kind: 'warning', message: 'Counterfact could not sign in, so nothing was checked: The GitHub Actions token was not accepted.' }]);
+  assert.deepEqual(s.annotations, [{ kind: 'warning', message: 'Counterfact could not sign in, so nothing was checked: The GitHub Actions token was not accepted.' + ' ' + discussionsHelp }]);
 });
 
 test('a checked PR result retains the reason and reset when updating a known refusal', async () => {
@@ -568,7 +569,7 @@ test('the off switch restores both outage and refusal lines in a mixed daily run
   const s = await setup({ mode: 'daily', agents: 2, fixtures: [...Array(5).fill('service-unavailable'), 'out-of-runs'], github: { issues: [{ ...await oldIssue(), state: 'open' }] } });
   s.deps.env.CF_ACTION_RUNOUT_ONCE = 'false';
   const legacy = await readFile(new URL('./fixtures/legacy/daily-refusal.md', import.meta.url), 'utf8');
-  const expected = legacy.replace('\n\nThe daily check on December 18, 2026 did not run:', '\n\nThe daily check on December 18, 2026 could not run because Counterfact was unavailable. The findings below are from the last check that ran.\n\nThe daily check on December 18, 2026 did not run:');
+  const expected = legacy.replace('\n\nThe daily check on December 18, 2026 did not run:', '\n\nThe daily check on December 18, 2026 could not run because Counterfact was unavailable. The findings below are from the last check that ran. ' + discussionsHelp + '\n\nThe daily check on December 18, 2026 did not run:');
   assert.equal(await run(s.deps), 0);
   assert.equal(s.gh.issues[0].body, expected);
   assert.equal(s.gh.issues.length, 1);
@@ -745,6 +746,7 @@ test('a request that checks nothing keeps the last results in the reply and says
     assert.equal(s.gh.comments.length, 1, c.name);
     const body = s.gh.comments[0].body;
     assert.match(body, c.reason, c.name);
+    assert.equal(body.split(discussionsHelp).length - 1, c.name === 'first refusal in a period' ? 0 : 1, c.name);
     assert.match(body, /The findings below are from the last check that ran\./, c.name);
     assert.match(body, /Counterfact checked commit `abc1234`\./, c.name);
     assert.match(body, /Approval is missing/, c.name);
@@ -755,6 +757,7 @@ test('a request that checks nothing keeps the last results in the reply and says
     const after = s.gh.comments[0].body;
     assert.doesNotMatch(after, /The findings below are from the last check that ran|didn't run|was unavailable|could not check/, c.name);
     assert.match(after, /Counterfact checked commit `def5678`\./, c.name);
+    assert.ok(!after.includes(discussionsHelp), c.name);
   }
 });
 

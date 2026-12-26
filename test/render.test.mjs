@@ -1,7 +1,49 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { classify } from '../src/cli.mjs';import { fixture } from './helpers/cli.mjs';import { renderComment,renderFindings,renderNotChangedComment,renderForkComment,renderNotChecked, plainNotChecked,fitToLimit } from '../src/render.mjs';
 import { renderIssue } from '../src/issue.mjs';
+import { copy } from '../src/copy.mjs';
+import { uncheckedNotice } from '../src/render.mjs';
+const discussionsHelp = 'Questions? Ask in GitHub Discussions: https://github.com/counterfact-labs/counterfact-action/discussions';
 export async function report(name,label='Counterfact skill'){const f=await fixture(name);return {name:label,outcome:classify({...f,stdout:typeof f.stdout==='string'?f.stdout:JSON.stringify(f.stdout)}),staleBaseline:null};}
 const comment=agents=>renderComment({shortSha:'abc1234',branch:'main',agents});
+for (const fixture of ['service-unavailable', 'service-unreachable', 'run-capacity', 'garbage', 'done-without-ci', 'input-empty-token']) {
+  test(`${fixture}: the failure comment ends with the Discussions sentence once`, async () => {
+    const body = comment([await report(fixture)]);
+    assert.ok(body.endsWith(discussionsHelp), body);
+    assert.equal(body.split(discussionsHelp).length - 1, 1);
+  });
+}
+test('a timed-out analysis comment ends with the Discussions sentence once', () => {
+  const outcome = classify({ exitCode: null, stdout: '', timedOut: true });
+  const body = comment([{ name: 'A', outcome }]);
+  assert.ok(body.endsWith(discussionsHelp), body);
+  assert.equal(body.split(discussionsHelp).length - 1, 1);
+});
+for (const fixture of ['pr-new-and-fixed', 'pr-no-new', 'pr-no-baseline', 'out-of-runs', 'daily-run-limit', 'legacy-daily-limit']) {
+  for (const oncePerPeriod of [true, false]) test(`${fixture}, oncePerPeriod=${oncePerPeriod}: no Discussions sentence`, async () => {
+    const body = renderComment({ shortSha: 'abc1234', branch: 'main', agents: [await report(fixture)], oncePerPeriod });
+    assert.ok(!body.includes(discussionsHelp));
+  });
+}
+for (const fixture of ['daily-recorded', 'daily-recorded-clean', 'out-of-runs', 'daily-run-limit']) {
+  test(`${fixture}: daily findings, success, and plan limits have no Discussions sentence`, async () => {
+    const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 26, 2026', agents: [{ ...await report(fixture), sha: 'abc1234' }] });
+    assert.ok(!body.includes(discussionsHelp));
+  });
+}
+test('daily outage prose ends with Discussions after the previous-findings sentence', async () => {
+  const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 26, 2026', agents: [await report('service-unavailable')] });
+  assert.ok(body.endsWith('The findings below are from the last check that ran. ' + discussionsHelp), body);
+  assert.equal(body.split(discussionsHelp).length - 1, 1);
+});
+for (const kind of ['outage', 'unreadable', 'deadline', 'input']) test(`${kind}: earlier-results notice keeps the approved URL intact and untrusted text inert`, () => {
+  const name = '@team [x](https://evil.test)';
+  const outcome = kind === 'input' ? { kind: 'input', message: 'bad [link](https://evil.test)' }
+    : { kind: 'service', message: kind === 'deadline' ? copy.runTimeLimit(name) : 'bad [link](https://evil.test)', ...(kind === 'unreadable' ? { unreadableField: 'findings' } : {}) };
+  const notice = uncheckedNotice([{ name, outcome }]);
+  assert.equal(notice.split(discussionsHelp).length - 1, 1, notice);
+  assert.ok(notice.includes(discussionsHelp + '\n\nThe findings below'));
+  assert.doesNotMatch(notice, /@team|\]\(https:\/\/evil/);
+});
 const highFinding = {
   id: 'return-window', severity: 'high',
   title: 'Fern can tell customers their return window is 30 days when it is 45.',
@@ -300,7 +342,7 @@ test('a partly checked PR names the refused agents beside the notice', async () 
 
 test('a PR with an outage names refused agents under their own headings', async () => {
   const body = comment([await report('service-unavailable', 'A'), await report('out-of-runs', 'B')]);
-  assert.match(body, /### A\n\nCounterfact was unavailable; this pull request was not checked\.\n\n### B\n\n/);
+  assert.ok(body.includes('### A\n\nCounterfact was unavailable; this pull request was not checked. ' + discussionsHelp + '\n\n### B\n\n'));
 });
 for (const [message, expected] of [
   ["This account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan. Choose a plan: https://console.example/plan",

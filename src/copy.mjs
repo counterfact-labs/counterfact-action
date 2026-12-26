@@ -6,11 +6,19 @@ export const pacificResetTime = iso => new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Los_Angeles', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
 }).format(new Date(iso));
 
+// Approved by the owner, December 26, 2026: launch-day support for failed checks.
+const DISCUSSIONS_HELP = 'Questions? Ask in GitHub Discussions: https://github.com/counterfact-labs/counterfact-action/discussions';
+// Format untrusted text separately so the approved support URL stays intact.
+export function failureMessage(message, format = text => text) {
+  const suffix = ` ${DISCUSSIONS_HELP}`;
+  return format(message.endsWith(suffix) ? message.slice(0, -suffix.length) : message) + suffix;
+}
+
 export const copy = Object.freeze({
   // Approved: diagnostic for an invalid Action mode.
   modeInvalid: 'The mode input must be check or gate.',
   // Approved: warning for the overall check deadline (batch 2, contradiction 2).
-  runTimeLimit: agentName => `Counterfact reached this check's 25-minute time limit, so ${agentName} was not checked.`,
+  runTimeLimit: agentName => failureMessage(`Counterfact reached this check's 25-minute time limit, so ${agentName} was not checked.`),
   // Approved: diagnostic when a bounded GitHub lookup cannot establish uniqueness.
   githubPagesIncomplete: 'GitHub returned more pages than the Counterfact Action can read in one check.',
   // Approved: diagnostic for a rejected pagination link.
@@ -63,7 +71,7 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   noNew: "No new problems found in the agent's files.",
   // Approved (Spec sentences retain their approved wording).
-  unavailable: "Counterfact was unavailable; this pull request was not checked.",
+  unavailable: failureMessage("Counterfact was unavailable; this pull request was not checked."),
   // Approved (Spec sentences retain their approved wording).
   prNotChecked: "This pull request was not checked: ",
   // Approved (Spec sentences retain their approved wording).
@@ -75,7 +83,7 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   noFindings: "No problems found in the agent's files.",
   // Approved (Spec sentences retain their approved wording).
-  dailyUnavailable: (date) => `The daily check on ${date} could not run because Counterfact was unavailable.`,
+  dailyUnavailable: (date, suffix = '') => failureMessage(`The daily check on ${date} could not run because Counterfact was unavailable.${suffix}`),
   // Approved (Spec sentences retain their approved wording).
   dailyNotChecked: (date) => `The daily check on ${date} did not run: `,
   // Approved 2026-12-25 (Claude, under the December 18, 2026 wording delegation): allowance prefix with no time of day, since a run by hand also shows it (CI-39).
@@ -117,33 +125,33 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   configFileMissing: (name, path) => `Agent "${name}" lists ${path}, but that file does not exist in this commit. Update counterfact.yml to match the agent's files.`,
   // Proposed: without a saved secret, sign-in uses the workflow's GitHub identity token.
-  idTokenPermission: "Counterfact could not sign in because the workflow cannot request a GitHub identity token. Add id-token: write under permissions in the workflow file.",
+  idTokenPermission: failureMessage("Counterfact could not sign in because the workflow cannot request a GitHub identity token. Add id-token: write under permissions in the workflow file."),
   // Proposed: the repository is not linked to an account yet (one sentence and the link).
   notConnected: (connectUrl) => `[Connect this repository to a Counterfact account](${connectUrl}) to start checks.`,
   // Proposed: the same sentence as an annotation, where Markdown links do not render.
   notConnectedNotice: (connectUrl) => `Connect this repository to a Counterfact account to start checks: ${connectUrl}`,
   // Proposed: the sign-in exchange failed for a reason other than permission.
-  signInUnavailable: (message) => `Counterfact could not sign in, so nothing was checked: ${message}`,
+  signInUnavailable: (message) => failureMessage(`Counterfact could not sign in, so nothing was checked: ${message}`),
   // Approved (Spec sentences retain their approved wording).
   prNumberInvalid: "The pull-request input must be a pull request number, such as 42.",
   // Approved (Spec sentences retain their approved wording).
-  cliInputError: (agentName, cliMessage) => `Counterfact could not check ${agentName}: ${cliMessage}`,
+  cliInputError: (agentName, cliMessage) => failureMessage(`Counterfact could not check ${agentName}: ${cliMessage}`),
   // Approved (Spec sentences retain their approved wording).
-  commentPermission: "Counterfact could not post its comment because the workflow's token lacks permission. Add pull-requests: write under permissions in the workflow file.",
+  commentPermission: failureMessage("Counterfact could not post its comment because the workflow's token lacks permission. Add pull-requests: write under permissions in the workflow file."),
   // Approved (Spec sentences retain their approved wording).
-  issuePermission: "Counterfact could not update its issue because the workflow's token lacks permission. Add issues: write under permissions in the workflow file.",
+  issuePermission: failureMessage("Counterfact could not update its issue because the workflow's token lacks permission. Add issues: write under permissions in the workflow file."),
   // Approved (Spec sentences retain their approved wording).
-  unavailableWarning: (agentName, cliMessage) => `Counterfact was unavailable, so ${agentName} was not checked: ${cliMessage}`,
+  unavailableWarning: (agentName, cliMessage) => failureMessage(`Counterfact was unavailable, so ${agentName} was not checked: ${cliMessage}`),
   // Approved (Spec sentences retain their approved wording).
   outOfRunsWarning: (agentName, cliMessage) => `Counterfact did not check ${agentName}: ${cliMessage}`,
   // Approved December 19: error when npm cannot provide the pinned CLI.
-  cliUnavailable: (version) => `The Counterfact CLI ${version} could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.`,
+  cliUnavailable: (version) => failureMessage(`The Counterfact CLI ${version} could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.`),
   // Approved (Spec sentences retain their approved wording).
-  unexpected: (message) => `The Counterfact Action stopped unexpectedly, so nothing was checked: ${message}`,
+  unexpected: (message) => failureMessage(`The Counterfact Action stopped unexpectedly, so nothing was checked: ${message}`),
   // Approved (Spec sentences retain their approved wording).
-  commentFailed: (message) => `Counterfact checked this pull request but could not post its comment: ${message}`,
+  commentFailed: (message) => failureMessage(`Counterfact checked this pull request but could not post its comment: ${message}`),
   // Approved (Spec sentences retain their approved wording).
-  issueFailed: (branch, message) => `Counterfact checked ${branch} but could not update its issue: ${message}`,
+  issueFailed: (branch, message) => failureMessage(`Counterfact checked ${branch} but could not update its issue: ${message}`),
   // Approved (Spec sentences retain their approved wording).
   noAgentFiles: "No agent files changed",
   // Approved (Spec sentences retain their approved wording).
@@ -161,9 +169,9 @@ export const copy = Object.freeze({
   // Approved (Spec sentences retain their approved wording).
   baselineUnchanged: (agentName) => `${agentName} has not changed since its last recorded check, so no run was used.`,
   // Approved 2026-12-23 (Claude, under the December 18, 2026 wording delegation): a finished analysis whose result fails validation.
-  resultUnreadable: (agentName, field) => `Counterfact analyzed ${agentName}, but the Action could not read the result (${field}), so it is not reported here. The job log links to the full results.`,
+  resultUnreadable: (agentName, field) => failureMessage(`Counterfact analyzed ${agentName}, but the Action could not read the result (${field}), so it is not reported here. The job log links to the full results.`),
   // Approved 2026-12-23 (Claude, under the December 18, 2026 wording delegation): the same case in a pull request reply.
-  resultUnreadableComment: "Counterfact analyzed this agent, but the Action could not read the result. The workflow run's log links to the full results.",
+  resultUnreadableComment: failureMessage("Counterfact analyzed this agent, but the Action could not read the result. The workflow run's log links to the full results."),
   // Approved (Spec sentences retain their approved wording).
   unreadableOutput: "Counterfact's output could not be read.",
   // Approved (Spec sentences retain their approved wording).

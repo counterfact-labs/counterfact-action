@@ -528,3 +528,15 @@ Not analyzed:
 
 </details>
 ```
+
+## Launch-day support (December 26, 2026)
+
+Status: **Approved by the owner, 2026-12-26**. Append this sentence, separated by one space, to failure messages owned by `src/copy.mjs`:
+
+`Questions? Ask in GitHub Discussions: https://github.com/counterfact-labs/counterfact-action/discussions`
+
+This applies to `runTimeLimit`, `unavailable`, `dailyUnavailable`, `idTokenPermission`, `signInUnavailable`, `cliInputError`, `commentPermission`, `issuePermission`, `unavailableWarning`, `cliUnavailable`, `unexpected`, `commentFailed`, `issueFailed`, `resultUnreadable`, and `resultUnreadableComment`. It appears exactly once per failure message, after the previous-findings sentence in a daily outage notice. Nested timeout and unreadable-output reasons receive it through their outer failure message. Findings, plan-limit notices, and success messages do not receive it. All earlier wording is retained.
+
+In the README's Setup section, immediately after the paragraph ending "With the GitHub identity token, that first check uses one run.", add:
+
+Questions or problems during setup: ask in [GitHub Discussions](https://github.com/counterfact-labs/counterfact-action/discussions).
