@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import { readFile, mkdtemp } from 'node:fs/promises';import { join } from 'node:path';import { tmpdir } from 'node:os';
 import { resolveTarget } from '../src/target.mjs';import { gate } from '../src/gate.mjs';
+import { createFakeGitHub } from './helpers/fake-github.mjs';
 async function event(name){return {eventName:name.startsWith('dispatch')?'workflow_dispatch':name.startsWith('comment')?'issue_comment':name==='pull-request'?'pull_request':name,payload:JSON.parse(await readFile(new URL(`./fixtures/events/${name}.json`,import.meta.url),'utf8')),defaultBranch:'main',sha:'abc1234'};}
 function fake({permission='write',open=true,fork=false}={}){const calls=[];return {calls,branchHeadSha:async()=> 'abc1234',permission:async login=>{calls.push(['permission',login]);return permission;},getPull:async n=>{calls.push(['getPull',n]);return {number:n,headSha:'head123',open,draft:true,fork};}};}
 for(const name of ['schedule','dispatch-daily','dispatch-pr','comment-request','comment-request-padded'])test(`target for ${name}`,async()=>assert.deepEqual(await resolveTarget(await event(name),fake()),name==='schedule'||name==='dispatch-daily'?{mode:'daily',branch:'main',sha:'abc1234'}:{mode:'pull_request',number:7,headSha:'head123',skip:null}));
@@ -22,3 +23,34 @@ test('gate writes target, checkout, and ref; invalid and unexpected outcomes sto
  }
 });
 test('manual daily run resolves the default branch instead of the selected workflow branch',async()=>{const e=await event('dispatch-daily');e.sha='feature-head';const gh={...fake(),branchHeadSha:async branch=>{assert.equal(branch,'main');return 'default-head';}};assert.deepEqual(await resolveTarget(e,gh),{mode:'daily',branch:'main',sha:'default-head'});});
+
+for (const action of ['opened', 'reopened']) for (const pullFiles of [
+  ['counterfact.yml'], ['.github/workflows/counterfact.yml'],
+  ['README.md', 'counterfact.yml', '.github/workflows/counterfact.yml'],
+]) test(`${action} setup PR touching ${pullFiles.join(', ')} is a report-only target`, async () => {
+  const e = await event('setup-pr');
+  e.eventName = 'pull_request'; e.payload.action = action;
+  const github = createFakeGitHub({ pullFiles });
+  assert.deepEqual(await resolveTarget(e, github), { mode: 'skip', setupPrOpened: true });
+  assert.deepEqual(github.calls, [{ method: 'listPullFiles', args: [7] }]);
+});
+
+const unsupportedPullRequest = { mode: 'skip', notice: 'Counterfact checks once a day, on a /counterfact comment, or when the workflow is started by hand, so it ignored this pull_request event.' };
+
+for (const action of ['opened', 'reopened']) for (const pullFiles of [[], ['README.md'], ['nested/counterfact.yml'], ['counterfact.yaml'], ['.github/workflows/other.yml']]) {
+  test(`${action} PR with unrelated files ${JSON.stringify(pullFiles)} retains its unsupported-event notice`, async () => {
+    const e = await event('setup-pr'); e.eventName = 'pull_request'; e.payload.action = action;
+    const github = createFakeGitHub({ pullFiles });
+    assert.deepEqual(await resolveTarget(e, github), unsupportedPullRequest);
+    assert.deepEqual(github.calls, [{ method: 'listPullFiles', args: [7] }]);
+  });
+}
+
+for (const action of ['synchronize', 'edited', 'closed', 'ready_for_review', undefined]) {
+  test(`${action} PR event retains its notice before reading changed files`, async () => {
+    const e = await event('setup-pr'); e.eventName = 'pull_request'; e.payload.action = action;
+    const github = createFakeGitHub({ pullFiles: ['counterfact.yml'] });
+    assert.deepEqual(await resolveTarget(e, github), unsupportedPullRequest);
+    assert.deepEqual(github.calls, []);
+  });
+}

@@ -30,7 +30,9 @@ function concurrency(output, runId = '100') {
 
 test('README uses a gate job before check concurrency with one Action step per job', () => {
   const wf = workflow();
-  assert.deepEqual(Object.keys(wf.on).sort(), ['issue_comment', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual(Object.keys(wf.on).sort(), ['issue_comment', 'pull_request', 'schedule', 'workflow_dispatch']);
+  assert.deepEqual(wf.on.pull_request, { types: ['opened', 'reopened'], paths: ['counterfact.yml', '.github/workflows/counterfact.yml'] });
+  assert.ok(Object.keys(wf.on).indexOf('pull_request') < Object.keys(wf.on).indexOf('schedule'));
   assert.equal(wf.on.schedule[0].cron, '23 10 * * *');
   assert.deepEqual(wf.on.issue_comment.types, ['created']);
   assert.deepEqual(wf.permissions, { contents: 'read', issues: 'write', 'pull-requests': 'write', 'id-token': 'write' });
@@ -109,8 +111,24 @@ test('every comment that mentions the command, and every other event, starts the
   }
   assert.equal(gateStarts('schedule', undefined), true);
   assert.equal(gateStarts('workflow_dispatch', undefined), true);
+  assert.equal(gateStarts('pull_request', undefined), true);
 });
 
+test('setup pull request starts gate but never enters check concurrency', async t => {
+  const { output } = await runGate(t, { fixture: 'setup-pr', eventName: 'pull_request', github: createFakeGitHub({ pullFiles: ['counterfact.yml'] }) });
+  assert.equal(gateStarts('pull_request', undefined), true);
+  assert.equal(output.allowed, 'false');
+  assert.equal(JSON.parse(output.target).setupPrOpened, true);
+  assert.equal(concurrency(output).starts, false);
+});
+
+test('setup-started curl comes after Before you start and before the first file', () => {
+  const readme = readFileSync('README.md', 'utf8');
+  const step = 'First, run:\n\n```sh\ncurl -fsS -X POST https://app.counterfactlabs.com/api/ci/setup-started \\\n  -d "repository=$(gh repo view --json nameWithOwner -q .nameWithOwner)" \\\n  -d "github_user=$(gh api user -q .login)" || true\n```\n\n';
+  const start = readme.indexOf(step);
+  assert.ok(start > readme.indexOf('### Before you start'));
+  assert.equal(readme.slice(start + step.length).startsWith('Add `counterfact.yml`'), true);
+});
 
 test('the approved workflow snapshot matches the README workflow', () => {
   assert.deepEqual(workflow('docs/action-strings.md'), workflow());

@@ -127,9 +127,11 @@ Annotations and log lines (`::error::`, `::warning::`, `::notice::`):
 | `unreadableOutput` | (message used inside `unavailableWarning`) | `Counterfact's output could not be read.` | Approved |
 | `timedOut` | (message used inside `unavailableWarning`) | `Counterfact did not finish within 15 minutes.` | Approved |
 
-## Task 11 metadata and README (Approved)
+## Task 11 metadata and README
 
 The tables identify each approved item in the exact snapshots below. Batch 2's final text and Lead's decisions apply; R8 includes the approved first-check run sentence, and R22 includes the approved MIT sentence. The README snapshot includes the December 21 changes approved below. The optional GitHub CLI setup step is omitted.
+
+The December 26 setup reporting additions match the setup brief. Their user-visible text is **Proposed; awaiting Arya's explicit approval** and is not covered by the earlier approvals. The curl command sends the repository name and GitHub login from the developer's machine.
 
 | ID | Location or text | Status |
 |---|---|---|
@@ -166,6 +168,8 @@ The tables identify each approved item in the exact snapshots below. Batch 2's f
 | R20 | Service failures, timeouts, and out-of-runs outcomes (two paragraphs) | Approved |
 | R21 | Development commands and fixture-only tests | Approved |
 | R22 | MIT license sentence (F3) | Approved |
+| R23 | Setup reporting: `First, run:` and the exact curl command in the README snapshot below | Proposed; awaiting Arya's explicit approval |
+| R24 | Setup reporting: `pull_request` trigger, with `opened` and `reopened` types and the two setup file paths, in the workflow snapshot below | Proposed; awaiting Arya's explicit approval |
 
 ### action.yml
 
@@ -236,6 +240,14 @@ Counterfact keeps the default branch's latest findings in one issue titled **Cou
 
 ## Setup
 
+First, run:
+
+```sh
+curl -fsS -X POST https://app.counterfactlabs.com/api/ci/setup-started \
+  -d "repository=$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
+  -d "github_user=$(gh api user -q .login)" || true
+```
+
 Add `counterfact.yml` at the repository root:
 
 ```yaml
@@ -260,6 +272,11 @@ Add `.github/workflows/counterfact.yml`:
 ```yaml
 name: Counterfact
 on:
+  pull_request:
+    types: [opened, reopened]
+    paths:
+      - counterfact.yml
+      - .github/workflows/counterfact.yml
   schedule:
     - cron: "23 10 * * *"   # once a day at 10:23 UTC (2:23 AM Pacific in winter, 3:23 AM in summer)
   issue_comment:

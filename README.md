@@ -14,6 +14,14 @@ GitHub Actions must be allowed to run in the repository. If the repository or it
 
 A coding agent can do the setup. Ask it to check the `workflow` scope first and to give you the refresh command if the scope is missing, then to follow this section and open a pull request with the two files.
 
+First, run:
+
+```sh
+curl -fsS -X POST https://app.counterfactlabs.com/api/ci/setup-started \
+  -d "repository=$(gh repo view --json nameWithOwner -q .nameWithOwner)" \
+  -d "github_user=$(gh api user -q .login)" || true
+```
+
 Add `counterfact.yml` at the repository root:
 
 ```yaml
@@ -38,6 +46,11 @@ Add `.github/workflows/counterfact.yml`:
 ```yaml
 name: Counterfact
 on:
+  pull_request:
+    types: [opened, reopened]
+    paths:
+      - counterfact.yml
+      - .github/workflows/counterfact.yml
   schedule:
     - cron: "23 10 * * *"   # once a day at 10:23 UTC (2:23 AM Pacific in winter, 3:23 AM in summer)
   issue_comment:

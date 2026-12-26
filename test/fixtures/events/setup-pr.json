@@ -1,0 +1,14 @@
+{
+  "action": "opened",
+  "number": 7,
+  "repository": {
+    "default_branch": "main",
+    "full_name": "owner/repo"
+  },
+  "pull_request": {
+    "number": 7,
+    "state": "open",
+    "head": { "sha": "setup-head", "repo": { "full_name": "owner/repo" } },
+    "base": { "repo": { "full_name": "owner/repo" } }
+  }
+}

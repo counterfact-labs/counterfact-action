@@ -5,7 +5,8 @@ import { createGitHub } from './github.mjs';
 import { copy } from './copy.mjs';
 import { annotate as annotation, failureDetail } from './annotate.mjs';
 import { run } from './run.mjs';
-export async function gate({ env = process.env, github = undefined, annotate = annotation }) {
+import { reportSetupPrOpened } from './oidc.mjs';
+export async function gate({ env = process.env, github = undefined, annotate = annotation, fetch = globalThis.fetch }) {
   let target, code = 0;
   const mode = env.CF_ACTION_MODE ?? 'check';
   try {
@@ -15,6 +16,7 @@ export async function gate({ env = process.env, github = undefined, annotate = a
       github ??= createGitHub({ apiUrl: env.GITHUB_API_URL, token: env.CF_ACTION_GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY });
       target = await resolveTarget({ eventName: env.GITHUB_EVENT_NAME, payload, defaultBranch: payload.repository.default_branch, sha: env.GITHUB_SHA }, github);
     }
+    if (mode === 'gate' && target.setupPrOpened && env.CF_SETUP_PR_REPORT !== '0') await reportSetupPrOpened(env, { fetch });
     if (target.mode === 'invalid') { annotate('error', target.error); code = 1; }
     if (target.notice) annotate('notice', target.notice);
     // Fork replies stay outside check concurrency and use the existing reporting policy.
