@@ -8,7 +8,7 @@ test('unchanged agent without a section shows baseline note',async()=>{const b=r
 // CI-42: the note must hold when the issue predates the recorded check, as when an agent is removed from counterfact.yml and added back.
 test('an agent re-added to counterfact.yml with unchanged files gets the baseline note without claiming the issue is newer',async()=>{const old=render([await daily('A'),await daily('B')]);const removed=render([await daily('A','daily-unchanged')],old);assert.deepEqual([...parseSections(removed).keys()],['A']);const b=render([await daily('A','daily-unchanged'),await daily('B','daily-unchanged')],removed);const note=parseSections(b).get('B');assert.match(note,/have not changed since the check recorded at commit `0123456`/);assert.match(note,/That check's findings are not listed in this issue\. They appear here after the agent's files change and Counterfact checks the agent again\./);assert.doesNotMatch(b,/created after/);});
 test('out of runs keeps sections and adds one complete status sentence',async()=>{const old=render([await daily('A'),await daily('B')]);const b=render([await daily('A','out-of-runs'),await daily('B','out-of-runs')],old);assert.equal(parseSections(b).get('A'),parseSections(old).get('A'));assert.equal((b.match(/The daily check didn't run:/g)||[]).length,1);assert.equal((b.match(/\]\(https/g)||[]).length,1);assert.match(b,/findings below are from the last check/);assert.ok(b.includes("The daily check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific."));});
-test('service, input, and superseded keep old sections',async()=>{const old=render([await daily('A')]);for(const f of ['service-unavailable','remote-required','daily-superseded']){const b=render([await daily('A',f)],old);if(b)assert.equal(parseSections(b).get('A'),parseSections(old).get('A'));if(f==='service-unavailable')assert.match(b,/could not run because Counterfact was unavailable/);}});
+test('service, input, and superseded keep old sections',async()=>{const old=render([await daily('A')]);for(const f of ['service-unavailable','remote-required','daily-superseded']){const b=render([await daily('A',f)],old);if(b)assert.equal(parseSections(b).get('A'),parseSections(old).get('A'));if(f==='service-unavailable')assert.match(b,/could not finish because the CLI reported a service error/);}});
 test('removed agents are dropped even when the remaining agents are unchanged',async()=>{const old=render([await daily('A'),await daily('B')]);const b=render([await daily('A','daily-unchanged')],old);assert.deepEqual([...parseSections(b).keys()],['A']);});
 test('finds lowest numbered own issue ignoring humans and different titles',async()=>{const body=render([await daily('A')]);const gh=createFakeGitHub({issues:[{...own(body),number:9}, {...own(body),number:1,userType:'User'}, {...own(body),number:3,title:'Other'},own(body)]});assert.equal((await findIssue(gh)).number,2);await upsertIssue(gh,body+' updated');assert.equal(gh.issues.length,4);assert.ok(gh.issues.find(i=>i.number===2).body.endsWith(' updated'));});
 test('updates a closed issue without reopening or creating another',async()=>{const body=render([await daily('A')]);const gh=createFakeGitHub({issues:[{...own(body),state:'closed'}]});assert.equal(await upsertIssue(gh,body+' new'),'updated');assert.equal(gh.issues.length,1);assert.equal(gh.issues[0].state,'closed');});
@@ -52,7 +52,7 @@ test('a section saved without a start time is replaced by any result', async () 
 test('a healthy unchanged check removes an earlier failure notice and keeps the findings', async () => {
   const recorded = render([await at('A', 'daily-recorded', T1)]);
   const failed = render([await at('A', 'service-unavailable', T2)], recorded);
-  assert.match(failed, /could not run because Counterfact was unavailable/);
+  assert.match(failed, /could not finish because the CLI reported a service error/);
   const recovered = render([await at('A', 'daily-unchanged', T3)], failed);
   assert.notEqual(recovered, null);
   assert.doesNotMatch(recovered, /could not run|did not run|last check that ran/);
@@ -77,7 +77,7 @@ for (const next of ['daily-recorded', 'service-unavailable']) test(`${next} upda
   assert.doesNotMatch(recovered, /The daily check didn't run/);
   const updated = render([await daily('A', next), refused], recovered);
   if (next === 'daily-recorded') assert.match(parseSections(updated).get('A'), /\*\*Findings\*\*/);
-  else assert.match(updated, /Counterfact was unavailable/);
+  else assert.match(updated, /CLI reported a service error/);
   assert.doesNotMatch(updated, /The daily check didn't run/);
   const removed = render([refused], updated);
   assert.deepEqual([...parseSections(removed).keys()], ['B']);
@@ -88,18 +88,39 @@ test('a current allowance notice survives an outage and the following refusal', 
   const refused = await daily('A', 'out-of-runs');
   const stopped = render([refused]);
   const outage = render([await daily('A', 'service-unavailable')], stopped);
-  assert.equal(outage, null);
-  assert.equal(render([refused], outage ?? stopped), null);
+  assert.match(outage, /CLI reported a service error/);
+  assert.equal(render([refused], outage), stopped);
   assert.match(stopped, /The daily check didn't run: this account/);
 });
 
-test('default mixed failures show the allowance notice and stay quiet on later outages', async () => {
+test('recovered findings retain their original date and leave an accurate issue alone', async () => {
+  const agent = await at('A', 'daily-recorded', T1);
+  const original = render([agent]);
+  const recovered = renderIssue({ previousBody: null, branch: 'main', date: 'December 27, 2026', agents: [agent] });
+  assert.equal(recovered, original);
+  assert.equal(renderIssue({ previousBody: original, branch: 'main', date: 'December 27, 2026', agents: [agent] }), null);
+});
+
+test('every service failure remains visible alongside an allowance notice', async () => {
+  const refused = await daily('A', 'out-of-runs');
+  const old = render([refused]);
+  const agents = [refused, { name: 'B', outcome: { kind: 'service', message: 'First service error.' } }, { name: 'C', outcome: { kind: 'service', message: 'Second service error.' } }];
+  const body = render(agents, old);
+  assert.match(body, /First service error/);
+  assert.match(body, /Second service error/);
+  assert.match(body, /used its 3 runs/);
+});
+
+test('mixed failures show every service error and preserve the allowance notice', async () => {
   const agents = [await daily('A', 'service-unavailable'), await daily('B', 'out-of-runs')];
   const stopped = renderIssue({ previousBody: null, branch: 'main', date: 'December 18, 2026', now: Date.parse('2026-12-18T20:00:00Z'), agents });
-  assert.equal(stopped, "<!-- counterfact-action:issue -->\n\n<!-- counterfact-action:refusal:cGVyaW9kOjIwMjctMDEtMDFUMDg6MDA6MDAuMDAwWg -->\n\nCounterfact checks `main` once a day when an agent's files have changed. This issue lists the latest findings for each agent in counterfact.yml.\n\nThe daily check didn't run: this account has used its 3 runs for this month. Runs are available again on January 1 at 12:00 AM Pacific. [Choose a plan](https://app.counterfactlabs.example/plan).");
-  for (const next of [agents, [await daily('A', 'service-unavailable'), await daily('B', 'service-unavailable')]]) {
-    assert.equal(renderIssue({ previousBody: stopped, branch: 'main', date: 'December 19, 2026', now: Date.parse('2026-12-19T20:00:00Z'), agents: next }), null);
-  }
+  assert.match(stopped, /The check for A could not finish/);
+  assert.match(stopped, /The daily check didn't run: this account/);
+  assert.equal(renderIssue({ previousBody: stopped, branch: 'main', date: 'December 19, 2026', now: Date.parse('2026-12-19T20:00:00Z'), agents }), null);
+  const updated = renderIssue({ previousBody: stopped, branch: 'main', date: 'December 19, 2026', now: Date.parse('2026-12-19T20:00:00Z'), agents: [await daily('A', 'service-unavailable'), await daily('B', 'service-unavailable')] });
+  assert.match(updated, /The check for A could not finish/);
+  assert.match(updated, /The check for B could not finish/);
+  assert.match(updated, /The daily check didn't run: this account/);
 });
 
 test('repeated refusals still remove agents deleted from the configuration', async () => {
@@ -124,7 +145,7 @@ test('an expired period notice clears when a later outage occurs', async () => {
   const stopped = render([await daily('A', 'out-of-runs')]);
   const body = renderIssue({ previousBody: stopped, branch: 'main', date: 'January 1, 2027', now: Date.parse('2027-01-01T08:01:00Z'), agents: [await daily('A', 'service-unavailable')] });
   assert.doesNotMatch(body, /The daily check didn't run/);
-  assert.match(body, /Counterfact was unavailable/);
+  assert.match(body, /CLI reported a service error/);
 });
 
 test('a daily limit cannot displace a current monthly allowance notice', async () => {
@@ -185,4 +206,40 @@ test('an earlier unrelated failure cannot hide the capacity notice', async () =>
   const unreadable = { name: 'A', outcome: { kind: 'service', retryable: false, message: 'unreadable' } };
   const blocked = { name: 'B', outcome: { kind: 'service', retryable: true, capacityNotice: 'Counterfact is still at capacity. A new run of this check will start automatically in 15 minutes.' } };
   assert.match(render([unreadable, blocked]), /A new run of this check will start automatically/);
+});
+
+for (const previousFindings of [false, true]) test(`daily capacity is shared across waiting agents, previous findings: ${previousFindings}`, async () => {
+  const previous = previousFindings ? render([await daily('A'), await daily('B'), await daily('C')]) : null;
+  const capacityNotice = 'Counterfact is still at capacity. A new run of this check will start automatically in 15 minutes.';
+  const blocked = name => ({ name, outcome: { kind: 'service', capacityNotice } });
+  const other = { name: 'C', outcome: { kind: 'input', message: 'The prompt is missing.' } };
+  const body = render([other, blocked('A'), blocked('B')], previous);
+  assert.equal(body.split(capacityNotice).length - 1, 1);
+  assert.equal(body.split('The findings below are from the last check that ran.').length - 1, previousFindings ? 1 : 0);
+  assert.ok(body.indexOf(capacityNotice) < body.indexOf('The check for C'));
+  if (previousFindings) {
+    assert.ok(body.indexOf('The prompt is missing.') < body.indexOf('The findings below'));
+    for (const [name, section] of parseSections(previous)) assert.equal(parseSections(body).get(name), section);
+  }
+});
+
+test('several daily service errors share one previous-findings sentence after all failures', async () => {
+  const previous = render([await daily('A'), await daily('B')]);
+  const body = render([await daily('A', 'service-unavailable'), await daily('B', 'service-unavailable')], previous);
+  assert.equal(body.split('The findings below are from the last check that ran.').length - 1, 1);
+  for (const name of ['A', 'B']) {
+    assert.ok(body.indexOf(`The check for ${name}`) < body.indexOf('The findings below'));
+    assert.equal(parseSections(body).get(name), parseSections(previous).get(name));
+  }
+});
+
+test('refusals after an outage retain the previous-findings sentence exactly once', async () => {
+  const first = render([await daily('A')]);
+  const refused = await daily('A', 'out-of-runs');
+  const stopped = render([refused], first);
+  const outage = render([await daily('A', 'service-unavailable')], stopped);
+  const shown = render([refused], outage);
+  assert.equal(shown, stopped);
+  assert.equal((shown.match(/The findings below are from the last check that ran\./g) ?? []).length, 1);
+  assert.equal(parseSections(shown).get('A'), parseSections(first).get('A'));
 });

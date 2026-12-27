@@ -1,11 +1,20 @@
 import { copy, failureMessage } from './copy.mjs';
 import { toInertText } from './inert.mjs';
-import { httpsUrl } from './cli.mjs';
+import { httpsUrl } from './url.mjs';
 export const MARKER = copy.marker;
 export const LATEST_START = '<!-- counterfact-action:latest -->';
 export const LATEST_END = '<!-- /counterfact-action:latest -->';
 export const MAX_BODY_CHARS = 60_000;
 export const codeText = text => String(text ?? '').replaceAll('`', "'").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replaceAll('@', '@\u2060');
+
+export function renderFailure(name, outcome, unreadableMessage = undefined) {
+  if (outcome.capacityNotice) return outcome.capacityNotice;
+  if (outcome.unreadableField) return failureMessage(unreadableMessage ?? copy.resultUnreadable(name, outcome.unreadableField), text => [toInertText(text), outcome.diagnostics ? toInertText(outcome.diagnostics) : null].filter(Boolean).join('\n\n'));
+  const cause = outcome.cause ?? (outcome.budgetExhausted ? 'budget' : outcome.kind === 'input' ? 'input' : 'service');
+  const prefix = copy.failureCause(toInertText(name), cause);
+  const messages = [outcome.message, outcome.diagnostics].filter((text, index, all) => text && all.indexOf(text) === index);
+  return [prefix, failureMessage(messages.join('\n\n'), toInertText)].join('\n\n');
+}
 
 // Drop file lists first, then finding explanations from the end, then whole findings.
 // The omitted count counts affected findings once, even if both parts are removed.
@@ -148,7 +157,7 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
   if (phrase) return prefix + inert.slice(0, phrase.index) + `[${phrase[0]}](${link})` + inert.slice(phrase.index + phrase[0].length);
   return prefix + inert + (message ? copy.planLink : (l => copy.planLink(l).trimStart()))(link);
 }
-export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'empty'), limit = MAX_BODY_CHARS }) {
+export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, failurePosts = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'empty'), limit = MAX_BODY_CHARS }) {
   /** @type {string[]} */
   const parts = [MARKER, copy.title];
   const capacity = agents.find(agent => agent.outcome.capacityNotice)?.outcome.capacityNotice;
@@ -161,9 +170,9 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     if (oncePerPeriod && outcome.kind === 'out_of_runs') continue;
     parts.push(copy.agentHeading(toInertText(agent.name)));
     // Say why an agent was not checked, so a rejected token cannot leave the reply empty.
-    if (outcome.kind === 'input') parts.push(failureMessage(copy.cliInputError(agent.name, outcome.message), toInertText));
+    if (outcome.kind === 'input') parts.push(failurePosts ? renderFailure(agent.name, outcome) : failureMessage(copy.cliInputError(agent.name, outcome.message), toInertText));
     if (outcome.kind === 'empty') parts.push(copy.noFilesToCheck);
-    if (outcome.kind === 'service' && !outcome.capacityNotice) parts.push(outcome.unreadableField ? copy.resultUnreadableComment : copy.unavailable);
+    if (outcome.kind === 'service' && !outcome.capacityNotice) parts.push(failurePosts ? renderFailure(agent.name, outcome, copy.resultUnreadableComment) : outcome.unreadableField ? copy.resultUnreadableComment : copy.unavailable);
     if (!oncePerPeriod && outcome.kind === 'out_of_runs') {
       const planUrl = linked.has(outcome.planUrl) ? null : outcome.planUrl;
       if (planUrl) linked.add(planUrl);
@@ -178,6 +187,7 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
       parts.push(r.newFindings.length ? copy.newHeading + '\n\n' + renderFindings(r.newFindings, Infinity).text : copy.noNew);
       if (r.fixedFindings.length) parts.push(copy.fixedHeading + '\n\n' + renderFindings(r.fixedFindings, Infinity).text);
       if (agent.staleBaseline) parts.push(copy.staleBaseline(codeText(branch), codeText(agent.staleBaseline.commit.slice(0, 7))));
+      if (agent.comparisonUnavailable) parts.push(copy.comparisonUnavailable);
     }
     const files = renderFiles(r);
     if (files) parts.push(files);
@@ -189,15 +199,13 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
   return fitToLimit(parts, limit);
 }
 // When a request checks nothing, the reply keeps the last results and puts this reason above them.
-export function uncheckedNotice(agents) {
+export function uncheckedNotice(agents, failurePosts = true) {
   const lines = [];
   for (const { name, outcome } of agents) {
-    if (outcome.kind === 'service' && !outcome.capacityNotice) lines.push(outcome.unreadableField ? copy.resultUnreadable(name, outcome.unreadableField)
-      : outcome.message === copy.runTimeLimit(name) ? outcome.message : copy.unavailableWarning(name, outcome.message));
-    if (outcome.kind === 'input') lines.push(copy.cliInputError(name, outcome.message));
+    if (['service', 'input'].includes(outcome.kind) && !outcome.capacityNotice) lines.push(failurePosts ? renderFailure(name, outcome) : failureMessage(outcome.kind === 'input' ? copy.cliInputError(name, outcome.message) : outcome.unreadableField ? copy.resultUnreadable(name, outcome.unreadableField) : outcome.budgetExhausted ? outcome.message : copy.unavailableWarning(name, outcome.message), toInertText));
   }
   const capacity = agents.find(agent => agent.outcome.capacityNotice)?.outcome.capacityNotice;
-  const parts = [...(capacity ? [capacity] : []), ...lines.map(line => failureMessage(line, toInertText))];
+  const parts = [...(capacity ? [capacity] : []), ...lines];
   const refused = agents.find(agent => agent.outcome.kind === 'out_of_runs');
   if (refused) parts.push(renderNotChecked(refused.outcome, copy.requestedNotChecked));
   return parts.length ? [...parts, copy.lastCheckNote.trim()].join('\n\n') : null;

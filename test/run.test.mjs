@@ -272,14 +272,14 @@ test('deleted agent file fails before any CLI call',async()=>{const s=await setu
 test('empty token without id-token permission fails after change detection',async()=>{const s=await setup({token:''});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/id-token: write/);});
 test('new findings post one comment and succeed',async()=>{const s=await setup();assert.equal(await run(s.deps),0);assert.equal(s.gh.comments.length,1);assert.match(s.gh.comments[0].body,/Approval is missing/);});
 for(const [fixture,expected] of [['pr-new-and-fixed',1],['pr-no-baseline',0],['pr-no-new',0]])test(`fail-on-new true for ${fixture}`,async()=>{const s=await setup({fixtures:[fixture],failOnNew:'true'});assert.equal(await run(s.deps),expected);assert.equal(s.gh.comments.length,1);if(expected)assert.match(s.annotations.at(-1).message,/adds 1 new Counterfact finding/);});
-test('ambiguous service failures retain five-minute retries and their diagnostic without dispatch',async()=>{const s=await setup({fixtures:['service-unreachable']});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,5);assert.deepEqual(s.sleeps,[15000,30000,60000,120000]);assert.ok(s.annotations.some(a=>a.kind==='warning'&&a.message.startsWith('Counterfact was unavailable,')));assert.match(s.gh.comments[0].body,/Counterfact was unavailable/);});
+test('ambiguous service failures retain five-minute retries and their diagnostic without dispatch',async()=>{const s=await setup({fixtures:['service-unreachable']});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,5);assert.deepEqual(s.sleeps,[15000,30000,60000,120000]);assert.ok(s.annotations.some(a=>a.kind==='warning'&&a.message.startsWith('Counterfact was unavailable,')));assert.match(s.gh.comments[0].body,/CLI reported a service error/);});
 test('out of runs stops later agents and is not retried',async()=>{const s=await setup({fixtures:['out-of-runs'],agents:2,github:{pullFiles:['skills/counterfact/SKILL.md','b.md']}});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);const b=s.gh.comments[0].body;assert.equal((b.match(/This check didn't run:/g)||[]).length,1);assert.equal((b.match(/\]\(https/g)||[]).length,1);assert.ok(b.includes('[Choose a plan](https://app.counterfactlabs.example/plan).'));});
 test('missing origin fails with the CLI message',async()=>{const s=await setup({fixtures:['remote-required']});assert.equal(await run(s.deps),1);assert.match(s.annotations[0].message,/Git remote named origin/);assert.match(s.logs.join('\n'), /code=ci_remote_required reason=/);});
 for(const [compare,stale] of [[{files:['README.md'],complete:true},false],[{files:['skills/counterfact/SKILL.md'],complete:true},true],[{files:[],complete:false},true]])test(`stale baseline ${JSON.stringify(compare)}`,async()=>{const s=await setup({github:{compare}});assert.equal(await run(s.deps),0);assert.equal(s.gh.comments[0].body.includes('changed after that commit'),stale);});
 test('null baseline commit skips compare API',async()=>{const s=await setup({fixtures:['pr-baseline-commit-null']});assert.equal(await run(s.deps),0);assert.equal(s.gh.calls.filter(c=>c.method==='compareFiles').length,0);});
 for(const [status,exit,kind] of [[403,1,'error'],[500,0,'warning']])test(`comment error ${status}`,async()=>{const s=await setup();s.gh.createIssueComment=async()=>{throw new GitHubError(status,'denied');};assert.equal(await run(s.deps),exit);assert.equal(s.annotations.at(-1).kind,kind);assert.match(s.annotations.at(-1).message,status===403?/pull-requests: write/:/could not post its comment/);});
 test('daily records every agent and creates one issue',async()=>{const s=await setup({mode:'daily',agents:2,fixtures:['daily-recorded','daily-recorded-clean'],failOnNew:'true'});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,2);const log=(await readFile(s.deps.env.CF_FAKE_CLI_ARGV_LOG,'utf8')).trim().split('\n').map(JSON.parse);assert.ok(log.every(l=>l.args.at(-2)==='--record-baseline'&&l.args.at(-1)==='main'));assert.equal(s.gh.issues.length,1);assert.equal(parseSections(s.gh.issues[0].body).size,2);assert.deepEqual(s.annotations,[{kind:'notice',message:'Counterfact recorded a check of A on main.'},{kind:'notice',message:'Counterfact recorded a check of B on main.'}]);});
-test('unchanged daily leaves the issue alone',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-unchanged'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(s.gh.issues[0].body,old.body);assert.equal(s.gh.calls.filter(c=>c.method==='updateIssue').length,0);assert.deepEqual(s.annotations,[{kind:'notice',message:'A has not changed since its last recorded check, so no run was used.'},{kind:'notice',message:'B has not changed since its last recorded check, so no run was used.'}]);});
+test('unchanged daily leaves the issue alone',async()=>{const baseline=(await fixture('daily-unchanged')).stdout.ci.baseline;const old={...await oldIssue(),body:renderIssue({previousBody:null,branch:'main',date:'December 17, 2026',agents:[await daily('A','daily-recorded',baseline.commit),await daily('B','daily-recorded',baseline.commit)]})};const s=await setup({mode:'daily',agents:2,fixtures:['daily-unchanged'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(s.gh.issues[0].body,old.body);assert.equal(s.gh.calls.filter(c=>c.method==='updateIssue').length,0);assert.deepEqual(s.annotations,[{kind:'notice',message:'A has not changed since its last recorded check, so no run was used.'},{kind:'notice',message:'B has not changed since its last recorded check, so no run was used.'}]);});
 test('one changed daily agent updates only its section',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-unchanged','daily-recorded-clean'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(parseSections(s.gh.issues[0].body).get('A'),parseSections(old.body).get('A'));assert.match(parseSections(s.gh.issues[0].body).get('B'),/No problems found/);});
 test('daily refusal keeps previous section and status line',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-recorded-clean','daily-run-limit'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(parseSections(s.gh.issues[0].body).get('B'),parseSections(old.body).get('B'));assert.ok(s.gh.issues[0].body.includes("this account has used today's run, and the Free plan includes 1 run a day."));});
 test('superseded daily notices and keeps previous sections',async()=>{const old=await oldIssue();const s=await setup({mode:'daily',agents:2,fixtures:['daily-superseded'],github:{issues:[old]}});assert.equal(await run(s.deps),0);assert.equal(s.gh.issues[0].body,old.body);assert.equal(s.annotations[0].message,'A later check of A on main was already recorded, so this check was saved without replacing it.');});
@@ -342,7 +342,8 @@ test('a CLI that cannot be installed fails the job loudly before any analysis', 
   assert.equal(s.calls.length, 3);
   assert.deepEqual(s.sleeps, [15000, 30000]);
   assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.16 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry. ' + discussionsHelp }]);
-  assert.equal(s.gh.issues.length, 0);
+  assert.equal(s.gh.issues.length, 1);
+  assert.match(s.gh.issues[0].body, /CLI 0.4.16 could not be installed/);
 });
 
 test('a CLI that installs runs the analysis', async () => {
@@ -409,18 +410,18 @@ test('a daily check with findings updates an issue a maintainer closed without r
 });
 
 for (const fixture of ['daily-run-limit', 'service-unavailable', 'run-capacity']) {
-  test(`${fixture} opens an issue only for capacity waiting`, async () => {
+  test(`${fixture} reports service failures and capacity waits in an issue`, async () => {
     const s = await setup({ mode: 'daily', fixtures: [fixture] });
     await run(s.deps);
-    assert.equal(s.gh.issues.length, fixture === 'run-capacity' ? 1 : 0);
+    assert.equal(s.gh.issues.length, fixture === 'daily-run-limit' ? 0 : 1);
   });
-  test(`${fixture} leaves an issue the action closed closed`, async () => {
+  test(`${fixture} respects automatic closure and reopens for failures`, async () => {
     const old = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed',
       body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] }) + '\n<!-- counterfact-action:closed-clean -->' };
     const s = await setup({ mode: 'daily', fixtures: [fixture], github: { issues: [old] } });
     await run(s.deps);
-    assert.equal(s.gh.issues[0].state, 'closed');
-    assert.equal(issueWrites(s.gh).length, fixture === 'run-capacity' ? 1 : 0);
+    assert.equal(s.gh.issues[0].state, fixture === 'service-unavailable' ? 'open' : 'closed');
+    assert.equal(issueWrites(s.gh).length, fixture === 'daily-run-limit' ? 0 : 1);
   });
 }
 
@@ -599,7 +600,7 @@ for (const mode of ['daily', 'pull_request']) test(`${mode}: the off switch rest
   assert.equal((mode === 'daily' ? issueWrites(s.gh) : commentWrites(s.gh)).length, mode === 'daily' ? 1 : 2);
 });
 
-test('both off switches restore both outage and refusal lines in a mixed daily run exactly', async () => {
+test('both off switches restore the previous outage and refusal output exactly', async () => {
   const s = await setup({ mode: 'daily', agents: 2, fixtures: [...Array(5).fill('service-unavailable'), 'out-of-runs'], github: { issues: [{ ...await oldIssue(), state: 'open' }] } });
   s.deps.env.CF_ACTION_RUNOUT_ONCE = 'false';
   s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
@@ -738,7 +739,7 @@ test('a rejected token on a requested check says why in the comment instead of l
   assert.equal(await run(s.deps), 1);
   assert.equal(s.gh.comments.length, 1);
   const body = s.gh.comments[0].body;
-  assert.match(body, /### A\n\nCounterfact could not check A: COUNTERFACT\\_TOKEN is malformed\. Set it to a valid token without spaces or line breaks\./);
+  assert.match(body, /### A\n\nThe check for A did not run because the CLI reported an error\.\n\nCOUNTERFACT\\_TOKEN is malformed\. Set it to a valid token without spaces or line breaks\./);
   assert.match(s.annotations[0].message, /COUNTERFACT_TOKEN is malformed/);
 });
 
@@ -760,15 +761,15 @@ test('a requested check whose finished result cannot be read says so instead of 
   assert.equal(s.calls.length, 1);
   const body = s.gh.comments[0].body;
   assert.match(body, /### A\n\nCounterfact analyzed this agent, but the Action could not read the result\. The workflow run's log links to the full results\./);
-  assert.doesNotMatch(body, /was unavailable/);
+  assert.doesNotMatch(body, /CLI reported a service error/);
   assert.match(s.annotations[0].message, /^Counterfact analyzed A, but the Action could not read the result \(ci\)/);
 });
 
 test('a request that checks nothing keeps the last results in the reply and says why it did not run', async () => {
   const cases = [
     { name: 'first refusal in a period', prepare: s => setRefusal(s, { code: 'daily_run_limit', message: "This account has used today's run, and the Free plan includes 1 run a day.", resetsAt: '2026-12-19T08:00:00Z' }), reason: /This check didn't run: this account has used today's run, and the Free plan includes 1 run a day\./, exit: 0 },
-    { name: 'outage', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['service-unreachable'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /Counterfact was unavailable/, exit: 0 },
-    { name: 'rejected token', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['input-empty-token'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /Counterfact could not check A: COUNTERFACT\\_TOKEN is malformed\./, exit: 1 },
+    { name: 'outage', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['service-unreachable'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /CLI reported a service error/, exit: 0 },
+    { name: 'rejected token', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['input-empty-token'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /COUNTERFACT\\_TOKEN is malformed\./, exit: 1 },
   ];
   for (const c of cases) {
     const s = await setup();
@@ -805,15 +806,15 @@ test('a second unchecked request replaces the earlier notice instead of stacking
   assert.equal(await run(s.deps), 1);
   const body = s.gh.comments[0].body;
   assert.equal((body.match(/The findings below are from the last check that ran/g) ?? []).length, 1);
-  assert.doesNotMatch(body, /was unavailable/);
-  assert.match(body, /could not check A/);
+  assert.doesNotMatch(body, /CLI reported a service error/);
+  assert.match(body, /The check for A did not run because the CLI reported an error/);
   assert.match(body, /Approval is missing/);
 });
 
 test('without earlier results an unchecked request keeps its current reply', async () => {
   const s = await setup({ fixtures: ['service-unreachable'] });
   assert.equal(await run(s.deps), 0);
-  assert.match(s.gh.comments[0].body, /Counterfact was unavailable/);
+  assert.match(s.gh.comments[0].body, /CLI reported a service error/);
   assert.doesNotMatch(s.gh.comments[0].body, /last check that ran/);
 });
 
@@ -821,11 +822,11 @@ test('a requested check with a counterfact.yml problem says so in the reply', as
   const bad = await setup({ config: 'version: 1\nagents:\n  - name: "A"\n    files: [\n' });
   assert.equal(await run(bad.deps), 1);
   assert.equal(bad.gh.comments.length, 1);
-  assert.match(bad.gh.comments[0].body, /^<!-- counterfact-action -->\n\n## Counterfact\n\nThis check didn't run: counterfact\.yml could not be read as YAML: /);
+  assert.match(bad.gh.comments[0].body, /^<!-- counterfact-action -->\n\n## Counterfact\n\nThis check did not run because counterfact.yml needs a correction\.\n\ncounterfact\.yml could not be read as YAML: /);
   assert.match(bad.annotations[0].message, /^counterfact\.yml could not be read as YAML/);
   const missing = await setup({ config: JSON.stringify({ version: 1, agents: [{ name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role: 'prompt' }, { path: 'gone.md', role: 'prompt' }] }] }) });
   assert.equal(await run(missing.deps), 1);
-  assert.match(missing.gh.comments[0].body, /This check didn't run: agent "A" lists gone\.md, but that file does not exist in this commit\. Update counterfact\.yml to match the agent's files\./);
+  assert.match(missing.gh.comments[0].body, /Agent "A" lists gone\.md, but that file does not exist in this commit\. Update counterfact\.yml to match the agent's files\./);
   const daily = await setup({ mode: 'daily', config: 'version: 2\nagents: []\n' });
   assert.equal(await run(daily.deps), 1);
   assert.equal(daily.gh.comments.length, 0);
@@ -838,10 +839,10 @@ test('a counterfact.yml problem keeps earlier results in the reply and says why 
   await writeFile(join(s.workspace, 'counterfact.yml'), 'version: 1\nagents:\n  - name: "A"\n    files: [\n');
   assert.equal(await run(s.deps), 1);
   const body = s.gh.comments[0].body;
-  assert.match(body, /This check didn't run: counterfact\.yml could not be read as YAML: /);
+  assert.match(body, /counterfact\.yml could not be read as YAML: /);
   assert.match(body, /The findings below are from the last check that ran\./);
   assert.match(body, /Approval is missing/);
-  assert.ok(body.indexOf("This check didn't run") < body.indexOf('Counterfact checked commit'));
+  assert.ok(body.indexOf('This check did not run') < body.indexOf('Counterfact checked commit'));
 });
 test('a CLI that cannot start records the spawn code and exit code in a plain log line',async()=>{const s=await setup({fixtures:['service-unreachable']});s.deps.cli.spawn=()=>{throw Object.assign(new Error('spawn npx ENOENT /secret'),{code:'ENOENT'});};assert.equal(await run(s.deps),0);assert.ok(s.logs.length>0);assert.ok(s.logs.filter(line=>line.startsWith('Counterfact failure detail:')).every(line=>line==='Counterfact failure detail: step=analysis code=ENOENT'));assert.equal(s.calls.length,0);assert.ok(!s.logs.some(line=>line.startsWith('Counterfact is at capacity,')));});
 test('a failed comment records the GitHub status without its message',async()=>{const s=await setup();s.gh.createIssueComment=async()=>{throw new GitHubError(422,'Validation Failed cf_secret');};assert.equal(await run(s.deps),0);assert.match(s.logs.at(-1),/^Counterfact failure detail: step=comment name=GitHubError status=422 at=[a-z]+\.mjs:\d+$/);assert.doesNotMatch(s.logs.join('\n'),/cf_secret|Validation/);});
@@ -956,7 +957,7 @@ for (const mode of ['daily', 'pull_request']) for (const priorCapacity of [false
   if (mode === 'pull_request') {
     assert.match(s.gh.comments[0].body, /could not sign in.*No further retry is scheduled for this request/);
     assert.doesNotMatch(s.gh.comments[0].body, /will start automatically|capacity-request:/);
-  } else assert.equal(s.gh.issues.length, 0);
+  } else assert.equal(s.gh.issues.length, 1);
 });
 test('known reset beyond this job skips waits, and later retries edit the one reply while keeping findings', async () => {
   const s = await setup(); await enableDispatch(s); assert.equal(await run(s.deps), 0);
@@ -1120,7 +1121,7 @@ test('capacity off switch restores five-minute service retry and the old reply',
   const s = await setup({ fixtures: ['service-unavailable'] }); await enableDispatch(s);
   s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false'; const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
   assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 5); assert.deepEqual(s.sleeps, [15000,30000,60000,120000]); assert.deepEqual(dispatches, []);
-  assert.match(s.gh.comments[0].body, /Counterfact was unavailable/); assert.doesNotMatch(s.logs.join('\n'), /at capacity/);
+  assert.match(s.gh.comments[0].body, /CLI reported a service error/); assert.doesNotMatch(s.logs.join('\n'), /at capacity/);
 });
 test('capacity failure logs retain sanitized code, reason and stderr on each attempt', async () => {
   const s = await setup({ fixtures: ['run-capacity', 'pr-no-new'] }); await enableDispatch(s);
@@ -1208,7 +1209,7 @@ for (const failure of ['spawn', 'no JSON', 'analysis id']) test(`capacity off sw
   assert.equal(s.calls.length, 5);
   assert.deepEqual(s.sleeps, [15000, 30000, 60000, 120000]);
   assert.deepEqual(dispatches, []);
-  assert.match(s.gh.comments[0].body, /Counterfact was unavailable/);
+  assert.match(s.gh.comments[0].body, failure === 'spawn' ? /CLI could not start/ : failure === 'no JSON' ? /result of the check for A could not be read/ : /CLI reported a service error/);
 });
 
 for (const mode of ['daily', 'pull_request']) test(`${mode}: capacity off switch keeps free_cap_reached as an input failure`, async () => {
@@ -1256,7 +1257,7 @@ for (const mode of ['daily', 'pull_request']) test(`${mode}: capacity off switch
   assert.equal(s.calls.length, 1);
   assert.deepEqual(s.sleeps, []);
   assert.deepEqual(s.annotations, ['A', 'B'].map(name => ({ kind: 'warning', message: `Counterfact reached this check's 25-minute time limit, so ${name} was not checked. ` + discussionsHelp })));
-  assert.equal(mode === 'daily' ? s.gh.issues.length : s.gh.comments.length, mode === 'daily' ? 0 : 1);
+  assert.equal(mode === 'daily' ? s.gh.issues.length : s.gh.comments.length, 1);
 });
 
 test('capacity off switch restores retry backoff that does not cross the overall analysis deadline', async () => {
@@ -1315,7 +1316,8 @@ for (const requestRun of ['1000', '1200', '1400']) test(`a new request failing s
   assert.equal(await run(s.deps), 0);
   if (requestRun === '1000') {
     assert.doesNotMatch(s.gh.comments[0].body, /will start automatically|capacity-request:/);
-    assert.match(s.gh.comments[0].body, /A newer request replaced this automatic retry. No further retry is scheduled for this request\./);
+    assert.doesNotMatch(s.gh.comments[0].body, /A newer request replaced this automatic retry/);
+    assert.match(s.gh.comments[0].body, /could not sign in/);
     assert.match(s.gh.comments[0].body, /Earlier findings stay visible/);
   } else assert.equal(s.gh.comments[0].body, body);
   assert.equal(s.calls.length, 0);
@@ -1352,4 +1354,349 @@ test('a repeated allowance refusal replaces an automatic retry promise while kee
   const writes = commentWrites(s.gh).length;
   assert.equal(await run(s.deps), 0);
   assert.equal(commentWrites(s.gh).length, writes, 'ordinary same-period refusal suppression still applies');
+});
+
+
+const visible = body => body.replaceAll('\\', '').replaceAll('\u2060', '');
+for (const mode of ['daily', 'pull_request']) test(`${mode}: a CLI input error posts its verbatim reason and diagnostics in the summary and report`, async () => {
+  const s = await setup({ mode });
+  const message = "Counterfact couldn't find an agent prompt in this folder. Add the prompt to counterfact.yml and try again.";
+  const diagnostic = 'AGENTS.md: the file is classified as repository guidance [coding-guide]';
+  const output = await fixture('remote-required');
+  output.stdout.error.message = message; output.stderr = diagnostic;
+  const file = join(s.deps.tempDir, 'no-prompt.json');
+  await writeFile(file, JSON.stringify(output)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  assert.equal(await run(s.deps), 1);
+  const body = mode === 'daily' ? s.gh.issues[0]?.body : s.gh.comments[0]?.body;
+  for (const text of [body, await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.ok(text);
+    assert.ok(visible(text).includes(message)); assert.ok(visible(text).includes(diagnostic));
+    assert.match(text, /did not run because/);
+  }
+});
+for (const mode of ['daily', 'pull_request']) for (const failure of ['configuration', 'sign-in', 'unexpected']) test(`${mode}: ${failure} errors reach the summary and user report`, async () => {
+  const s = await setup({ mode, ...(failure === 'configuration' ? { config: 'version: 999' } : {}) });
+  if (failure === 'sign-in') s.deps.env.CF_ACTION_TOKEN = '';
+  if (failure === 'unexpected') s.deps.readFile = async () => { throw Error('The event file could not be read.'); };
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  await run(s.deps);
+  const body = mode === 'daily' ? s.gh.issues[0]?.body : s.gh.comments[0]?.body;
+  assert.ok(body); assert.match(body, /did not run|didn't run|check stopped|could not sign in/);
+  const summary = await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, failure === 'configuration' ? /version: 1/ : failure === 'sign-in' ? /id-token: write/ : /event file could not be read/);
+});
+
+test('a temporary daily issue write failure retries publication without repeating analysis', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded'] });
+  const create = s.gh.createIssue; let attempts = 0;
+  s.gh.createIssue = async (...args) => { if (++attempts < 3) throw new GitHubError(503, 'Temporary GitHub error.'); return create(...args); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues.length, 1); assert.match(s.gh.issues[0].body, /Approval is missing/);
+  assert.equal(s.calls.length, 1); assert.deepEqual(s.sleeps, [1000, 2000]);
+});
+for (const clean of [false, true]) test(`an unchanged run recovers recorded findings after all publication attempts fail, clean: ${clean}`, async () => {
+  const reports = new Map();
+  const resultStore = { save: async (report, branch) => reports.set(report.outcome.result.checkId, { ...structuredClone(report), branch }), load: async id => structuredClone(reports.get(id) ?? null) };
+  const first = await setup({ mode: 'daily', fixtures: [clean ? 'daily-recorded-clean' : 'daily-recorded'], ...(clean ? { github: { issues: [{ ...await oldIssue(), state: 'open' }] } } : {}) });
+  first.deps.resultStore = resultStore;
+  first.deps.env.GITHUB_STEP_SUMMARY = join(first.deps.tempDir, 'summary.md');
+  first.gh.createIssue = first.gh.updateIssue = async () => { throw new GitHubError(503, 'Temporary GitHub error.'); };
+  assert.equal(await run(first.deps), 0);
+  const second = await setup({ mode: 'daily', fixtures: ['daily-unchanged'], github: { issues: first.gh.issues } });
+  second.deps.resultStore = resultStore;
+  const unchanged = await fixture('daily-unchanged');
+  unchanged.stdout.ci.baseline.checkId = (await fixture(clean ? 'daily-recorded-clean' : 'daily-recorded')).stdout.checkId;
+  unchanged.stdout.ci.baseline.commit = first.deps.target.sha;
+  const file = join(second.deps.tempDir, 'unchanged.json'); await writeFile(file, JSON.stringify(unchanged)); second.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  assert.equal(await run(second.deps), 0);
+  assert.equal(second.calls.length, 1, 'only the unchanged CLI lookup runs');
+  assert.equal(second.gh.issues.length, 1);
+  assert.match(second.gh.issues[0].body, clean ? /No problems found/ : /Approval is missing/);
+  if (clean) { assert.equal(second.gh.issues[0].state, 'closed'); assert.doesNotMatch(second.gh.issues[0].body, /Approval is missing/); }
+  assert.match(await readFile(first.deps.env.GITHUB_STEP_SUMMARY, 'utf8'), clean ? /No problems found/ : /Approval is missing/);
+});
+for (const method of ['branchHeadSha', 'compareFiles']) test(`${method} failure preserves completed findings and fail-on-new`, async () => {
+  const s = await setup({ failOnNew: 'true' });
+  s.gh[method] = async () => { throw new GitHubError(500, 'Temporary GitHub error.'); };
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.comments.length, 1);
+  for (const text of [s.gh.comments[0].body, await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.match(text, /Approval is missing/);
+    assert.match(text, /comparison with the default branch could not be made/);
+    assert.doesNotMatch(text, /nothing was checked/);
+  }
+  assert.ok(s.annotations.some(a => a.message.includes('fail-on-new is true')));
+});
+
+test('running acknowledgements preserve findings and completion updates the same comment', async () => {
+  const { acknowledgeComment } = await import('../src/comment.mjs');
+  const s = await setup();
+  assert.equal(await run(s.deps), 0);
+  const id = s.gh.comments[0].id;
+  await acknowledgeComment(s.gh, { ...s.deps.target, env: { GITHUB_RUN_ID: '1234', GITHUB_REPOSITORY: 'owner/repo' } });
+  assert.equal(s.gh.comments.length, 1);
+  assert.equal(s.gh.comments[0].id, id);
+  assert.match(s.gh.comments[0].body, /is running/);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.comments.length, 1);
+  assert.equal(s.gh.comments[0].id, id);
+  assert.doesNotMatch(s.gh.comments[0].body, /is running|counterfact-action:running/);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: non-JSON CLI failures retain stdout and stderr in both reports`, async () => {
+  const s = await setup({ mode });
+  const file = join(s.deps.tempDir, 'non-json.json');
+  await writeFile(file, JSON.stringify({ exitCode: 1, stdout: 'npx download failed', stderr: 'npm ERR! E404 package unavailable' }));
+  s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  await run(s.deps);
+  for (const text of [mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body, await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.ok(visible(text).includes('npx download failed'));
+    assert.ok(visible(text).includes('npm ERR! E404 package unavailable'));
+  }
+});
+
+for (const manuallyClosed of [false, true]) test(`daily failures respect who closed the issue: manual ${manuallyClosed}`, async () => {
+  const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] });
+  const s = await setup({ mode: 'daily', config: 'version: 999', github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed', body: body + (manuallyClosed ? '' : '\n<!-- counterfact-action:closed-clean -->') }] } });
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.issues[0].state, manuallyClosed ? 'closed' : 'open');
+  assert.match(s.gh.issues[0].body, /version: 1/);
+});
+
+test('an unexpected failure after a completed agent renders each section once', async () => {
+  const a = await daily('A');
+  const previousBody = renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [a, await daily('B')] });
+  const text = renderIssue({ previousBody, branch: 'main', date: 'December 18, 2026', agents: [a], failure: 'The next agent failed.' });
+  assert.equal((text.match(/### A/g) ?? []).length, 1);
+  assert.equal((text.match(/### B/g) ?? []).length, 1);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: disabling failure posts restores previous service output exactly`, async () => {
+  const s = await setup({ mode, fixtures: ['service-unavailable'], github: { issues: mode === 'daily' ? [{ ...await oldIssue(), state: 'open' }] : [] } });
+  s.deps.env.CF_ACTION_FAILURE_POSTS = 'false';
+  const old = mode === 'daily' ? s.gh.issues[0].body : null;
+  assert.equal(await run(s.deps), 0);
+  const prefix = "The daily check on December 18, 2026 could not run because Counterfact was unavailable. The findings below are from the last check that ran. " + discussionsHelp;
+  const expected = mode === 'daily'
+    ? old.replace('\n\n<!-- counterfact-agent:', '\n\n' + prefix + '\n\n<!-- counterfact-agent:').split('<!-- counterfact-agent:Qg -->')[0].trimEnd()
+    : '<!-- counterfact-action -->\n\n## Counterfact\n\n### A\n\nCounterfact was unavailable; this pull request was not checked. ' + discussionsHelp;
+  assert.equal(mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body, expected);
+});
+
+test('disabling result recovery leaves recorded findings in the summary and skips the store', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded'] });
+  s.deps.env.CF_ACTION_RESULTS_CACHE = 'false';
+  const storeCalls = [];
+  s.deps.resultStore = { save: async () => storeCalls.push('save'), load: async () => storeCalls.push('load') };
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  assert.equal(await run(s.deps), 0); assert.deepEqual(storeCalls, []);
+  assert.match(await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8'), /Approval is missing/);
+});
+
+for (const issue of ['missing section', 'stale commit', 'baseline note']) test(`a missing recovery entry warns when the issue has ${issue}`, async () => {
+  const previous = { ...await oldIssue(), state: 'open' };
+  if (issue === 'missing section') previous.body = renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('B')] });
+  if (issue === 'baseline note') previous.body = renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-unchanged')] });
+  const s = await setup({ mode: 'daily', fixtures: ['daily-unchanged'], github: { issues: [previous] } });
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  assert.equal(await run(s.deps), 0);
+  const summary = await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /could not recover the recorded findings/);
+  assert.match(summary, /Findings return after the agent's files change/);
+  assert.doesNotMatch(summary, /try recovery again/);
+  assert.equal(s.annotations.filter(a => a.kind === 'warning').length, 1);
+  if (issue === 'stale commit') assert.match(s.gh.issues[0].body, /Approval is missing/);
+  else assert.doesNotMatch(s.gh.issues[0]?.body ?? '', /Counterfact checked commit/);
+});
+
+for (const loadFails of [false, true]) test(`an accurate issue needs no recovery warning when cache load fails: ${loadFails}`, async () => {
+  const baseline = (await fixture('daily-unchanged')).stdout.ci.baseline;
+  const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded', baseline.commit)] });
+  const s = await setup({ mode: 'daily', fixtures: ['daily-unchanged'], github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'open', body }] } });
+  s.deps.resultStore = { save: async () => {}, load: async () => { if (loadFails) throw Error('cache unavailable'); return null; } };
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  assert.equal(await run(s.deps), 0);
+  assert.deepEqual(s.annotations, [{ kind: 'notice', message: 'A has not changed since its last recorded check, so no run was used.' }]);
+  assert.equal(s.gh.issues[0].body, body); assert.deepEqual(issueWrites(s.gh), []);
+  assert.doesNotMatch(await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8'), /could not recover|try recovery again/);
+});
+
+
+test('disabling failure posts restores the prior configuration reply exactly', async () => {
+  const s = await setup({ config: 'version: 999' }); s.deps.env.CF_ACTION_FAILURE_POSTS = 'false';
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.comments[0].body, "<!-- counterfact-action -->\n\n## Counterfact\n\nThis check didn't run: counterfact.yml must contain version: 1.");
+  const daily = await setup({ mode: 'daily', config: 'version: 999' }); daily.deps.env.CF_ACTION_FAILURE_POSTS = 'false';
+  assert.equal(await run(daily.deps), 1); assert.deepEqual(daily.gh.issues, []);
+});
+
+test('long realistic stderr cannot remove earlier findings from a failed requested check', async () => {
+  const s = await setup(); assert.equal(await run(s.deps), 0);
+  const output = await fixture('remote-required');
+  output.stdout.error.message = "Counterfact couldn't find an agent prompt in this folder.";
+  output.stderr = `Elapsed: 2m. Estimated finish: 3m.\n${output.stdout.error.message}\nAGENTS.md: repository guidance [coding-guide]\n${'diagnostic '.repeat(7000)}`;
+  const file = join(s.deps.tempDir, 'long-stderr.json'); await writeFile(file, JSON.stringify(output)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  assert.equal(await run(s.deps), 1);
+  const body = s.gh.comments[0].body;
+  assert.match(body, /Approval is missing/); assert.doesNotMatch(body, /Elapsed|Estimated finish/);
+  assert.equal((body.match(/couldn't find an agent prompt/g) ?? []).length, 1);
+  assert.ok(body.length < 5000);
+});
+
+for (const mode of ['daily', 'pull_request']) for (const stream of ['stderr', 'stdout']) test(`${mode}: diagnostics redact tokens crossing the cutoff in ${stream}`, async () => {
+  const s = await setup({ mode });
+  const output = await fixture('remote-required');
+  output[stream] = 'x'.repeat(1988) + '\n' + s.deps.env.CF_ACTION_TOKEN + ' trailing diagnostics';
+  const file = join(s.deps.tempDir, 'cutoff-token.json');
+  await writeFile(file, JSON.stringify(output)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  assert.equal(await run(s.deps), stream === 'stderr' ? 1 : 0);
+  for (const text of [mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body, await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.doesNotMatch(visible(text), /cf_secret/);
+    assert.ok(visible(text).includes('[redacted]'));
+    assert.ok(text.length < 3500);
+  }
+});
+
+for (const mode of ['daily', 'pull_request']) for (const failure of ['permission', 'installation']) test(`${mode}: ${failure} reports its known cause without an Action-error prefix`, async () => {
+  const s = await setup({ mode, token: failure === 'permission' ? '' : 'cf_secret_action' });
+  if (failure === 'installation') s.deps.cli.resolve = [process.execPath, '-e', 'process.exit(1)'];
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  assert.equal(await run(s.deps), 1);
+  for (const text of [mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body, await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.doesNotMatch(text, /Action encountered an error/);
+    assert.match(text, failure === 'permission' ? /could not sign in.*id-token: write/ : /could not be installed from npm/);
+  }
+});
+
+for (const loadFails of [false, true]) test(`a clean recorded check with no issue stays quiet after cache loss: ${loadFails}`, async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded-clean'] });
+  s.deps.resultStore = { save: async () => {}, load: async () => { if (loadFails) throw Error('cache unavailable'); return null; } };
+  assert.equal(await run(s.deps), 0);
+  assert.deepEqual(s.gh.issues, []);
+  const unchanged = await fixture('daily-unchanged');
+  unchanged.stdout.ci.baseline.commit = s.deps.target.sha;
+  unchanged.stdout.ci.baseline.checkId = (await fixture('daily-recorded-clean')).stdout.checkId;
+  const file = join(s.deps.tempDir, 'unchanged-clean.json');
+  await writeFile(file, JSON.stringify(unchanged)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'unchanged-summary.md');
+  s.annotations.length = 0;
+  setClock(s, '2026-12-19T20:00:00Z');
+  assert.equal(await run(s.deps), 0);
+  assert.deepEqual(s.gh.issues, []);
+  assert.equal(s.annotations.filter(a => a.kind === 'warning').length, 0);
+  assert.ok(s.logs.some(line => /could not recover the recorded/.test(line)));
+  assert.doesNotMatch(await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8'), /could not recover/);
+});
+
+for (const loadFails of [false, true]) for (const findings of [false, true]) test(`a closed issue at an older commit stays quiet after cache loss: ${loadFails}, earlier findings: ${findings}`, async () => {
+  const previous = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed',
+    body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', findings ? 'daily-recorded' : 'daily-recorded-clean', 'older123456789')] }) + (findings ? '' : '\n<!-- counterfact-action:closed-clean -->') };
+  const s = await setup({ mode: 'daily', fixtures: ['daily-recorded-clean'], github: { issues: [previous] } });
+  s.deps.resultStore = { save: async () => {}, load: async () => { if (loadFails) throw Error('cache unavailable'); return null; } };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues[0].body, previous.body);
+  const unchanged = await fixture('daily-unchanged');
+  unchanged.stdout.ci.baseline.commit = s.deps.target.sha;
+  unchanged.stdout.ci.baseline.checkId = (await fixture('daily-recorded-clean')).stdout.checkId;
+  const file = join(s.deps.tempDir, 'unchanged-closed.json');
+  await writeFile(file, JSON.stringify(unchanged)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  for (const day of ['19', '20']) {
+    s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, `summary-${day}.md`);
+    s.annotations.length = 0; s.logs.length = 0;
+    setClock(s, `2026-12-${day}T20:00:00Z`);
+    assert.equal(await run(s.deps), 0);
+    assert.equal(s.annotations.filter(a => a.kind === 'warning').length, 0);
+    assert.ok(s.logs.some(line => /could not recover the recorded results/.test(line)));
+    assert.doesNotMatch(await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8'), /could not recover/);
+    assert.equal(s.gh.issues[0].state, 'closed'); assert.equal(s.gh.issues[0].body, previous.body);
+    assert.deepEqual(issueWrites(s.gh), []);
+  }
+});
+
+for (const findings of [false, true]) test(`disabling failure posts clears an allowance notice after a CLI input error, earlier findings: ${findings}`, async () => {
+  const s = await setup({ mode: 'daily', github: { issues: findings ? [{ ...await oldIssue(), state: 'open' }] : [] } });
+  s.deps.env.CF_ACTION_FAILURE_POSTS = 'false';
+  await setRefusal(s);
+  assert.equal(await run(s.deps), 0);
+  const sections = parseSections(s.gh.issues[0].body);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['remote-required'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 1);
+  assert.doesNotMatch(s.gh.issues[0].body, /The daily check didn't run:|CLI reported an error/);
+  assert.deepEqual(parseSections(s.gh.issues[0].body), new Map([...sections].filter(([name]) => name === 'A')));
+  assert.match(s.gh.issues[0].body, /counterfact-action:refusal:/);
+});
+
+for (const findings of [false, true]) for (const failure of ['configuration', 'sign-in', 'installation', 'unexpected', 'input']) test(`an allowance notice survives a three-day ${failure} failure sequence, earlier findings: ${findings}`, async () => {
+  const s = await setup({ mode: 'daily', github: { issues: findings ? [{ ...await oldIssue(), state: 'open' }] : [] } });
+  const configPath = join(s.workspace, 'counterfact.yml');
+  const config = await readFile(configPath, 'utf8');
+  const read = s.deps.readFile;
+  const section = findings ? parseSections(s.gh.issues[0].body).get('A') : null;
+  await setRefusal(s);
+  assert.equal(await run(s.deps), 0);
+  const marker = s.gh.issues[0].body.match(/<!-- counterfact-action:refusal:[A-Za-z0-9_-]+ -->/)[0];
+  setClock(s, '2026-12-19T20:00:00Z');
+  if (failure === 'configuration') await writeFile(configPath, 'version: 999');
+  if (failure === 'sign-in') s.deps.env.CF_ACTION_TOKEN = '';
+  if (failure === 'installation') s.deps.cli.resolve = '/counterfact-test-no-such-cli';
+  if (failure === 'unexpected') s.deps.readFile = async () => { throw Error('event file unavailable'); };
+  if (failure === 'input') s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['remote-required'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), failure === 'unexpected' ? 0 : 1);
+  const failed = s.gh.issues[0].body;
+  assert.match(failed, /needs a correction|id-token: write|could not be installed|event file unavailable|CLI reported an error/);
+  assert.ok(failed.includes(marker));
+  assert.ok(failed.includes(monthlyMessage.replace(/^This/, 'this')));
+  assert.equal((failed.match(/The findings below are from the last check that ran\./g) ?? []).length, findings ? 1 : 0);
+  if (findings) assert.equal(parseSections(failed).get('A'), section);
+  await writeFile(configPath, config); s.deps.env.CF_ACTION_TOKEN = 'cf_secret_action';
+  delete s.deps.cli.resolve; s.deps.readFile = read;
+  await setRefusal(s);
+  setClock(s, '2026-12-20T20:00:00Z');
+  assert.equal(await run(s.deps), 0);
+  const shown = s.gh.issues[0].body;
+  assert.ok(shown.includes(marker));
+  assert.ok(shown.includes(monthlyMessage.replace(/^This/, 'this')));
+  assert.doesNotMatch(shown, /needs a correction|id-token: write|could not be installed|event file unavailable|CLI reported an error/);
+  assert.equal((shown.match(/The findings below are from the last check that ran\./g) ?? []).length, findings ? 1 : 0);
+  if (findings) assert.equal(parseSections(shown).get('A'), section);
+  const writes = issueWrites(s.gh).length;
+  assert.equal(await run(s.deps), 0);
+  assert.equal(issueWrites(s.gh).length, writes);
+});
+
+for (const updating of [false, true]) test(`final PR publication retries temporary failures without repeating analysis, existing comment: ${updating}`, async () => {
+  const s = await setup();
+  if (updating) {
+    const { acknowledgeComment } = await import('../src/comment.mjs');
+    await acknowledgeComment(s.gh, { ...s.deps.target, env: { GITHUB_RUN_ID: '1234', GITHUB_REPOSITORY: 'owner/repo' } });
+  }
+  const method = updating ? 'updateIssueComment' : 'createIssueComment';
+  const publish = s.gh[method]; let attempts = 0;
+  s.gh[method] = async (...args) => { if (++attempts < 3) throw new GitHubError(503, 'Temporary GitHub error.'); return publish(...args); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.gh.comments.length, 1);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+  assert.doesNotMatch(s.gh.comments[0].body, /is running|counterfact-action:running/);
+  assert.deepEqual(s.sleeps, [1000, 2000]);
+  assert.equal(s.annotations.filter(a => a.kind === 'warning').length, 0);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: failure publication errors do not claim a check ran`, async () => {
+  const s = await setup({ mode, config: 'version: 999' });
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  s.gh[mode === 'daily' ? 'createIssue' : 'createIssueComment'] = async () => { throw new GitHubError(503, 'Temporary GitHub error.'); };
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.calls.length, 0);
+  const summary = await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /needs a correction/);
+  assert.match(summary, /could not (post|update)/);
+  assert.doesNotMatch(summary, /Counterfact checked/);
+  assert.doesNotMatch(JSON.stringify(s.annotations), /Counterfact checked/);
 });

@@ -30,10 +30,23 @@ for (const fixture of ['daily-recorded', 'daily-recorded-clean', 'out-of-runs', 
     assert.ok(!body.includes(discussionsHelp));
   });
 }
-test('daily outage prose ends with Discussions after the previous-findings sentence', async () => {
+test('a first daily outage includes its reason and Discussions without claiming previous findings', async () => {
   const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 26, 2026', agents: [await report('service-unavailable')] });
-  assert.ok(body.endsWith('The findings below are from the last check that ran. ' + discussionsHelp), body);
+  assert.ok(body.endsWith(discussionsHelp), body);
+  assert.match(body, /console\\_unavailable/);
+  assert.doesNotMatch(body, /findings below/);
   assert.equal(body.split(discussionsHelp).length - 1, 1);
+});
+
+test('an unreadable completed result retains CLI diagnostics in every report', () => {
+  const diagnostic = 'Saved analysis but result API returned HTTP 502';
+  const outcome = classify({ exitCode: 0, stdout: JSON.stringify({ schemaVersion: 1, status: 'done', error: null }), stderr: diagnostic });
+  const agents = [{ name: 'A', outcome }];
+  for (const body of [comment(agents), renderIssue({ previousBody: null, branch: 'main', date: 'December 27, 2026', agents }), uncheckedNotice(agents)]) {
+    assert.ok(body.includes(diagnostic));
+    assert.match(body, /Counterfact analyzed/);
+    assert.equal(body.split(discussionsHelp).length - 1, 1);
+  }
 });
 for (const kind of ['outage', 'unreadable', 'deadline', 'input']) test(`${kind}: earlier-results notice keeps the approved URL intact and untrusted text inert`, () => {
   const name = '@team [x](https://evil.test)';
@@ -219,7 +232,7 @@ test('headline titles from CLI results pass unchanged through the comment and is
 test('no new findings',async()=>assert.equal(comment([await report('pr-no-new')]).match(/No new problems found/g).length,1));
 test('no baseline lists all findings with the note',async()=>{const b=comment([await report('pr-no-baseline')]);assert.match(b,/`main` has no recorded CI check/);assert.match(b,/Approval is missing/);assert.match(b,/Two rules conflict/);});
 test('stale baseline names branch and SHA',async()=>{const r=await report('pr-new-and-fixed');r.staleBaseline={commit:'dead123456789'};assert.match(comment([r]),/`main` at commit `dead123`/);});
-test('unavailable uses the spec sentence',async()=>assert.match(comment([await report('service-unavailable')]),/Counterfact was unavailable; this pull request was not checked\./));
+test('unavailable reports the agent and the CLI reason',async()=>{const body=comment([await report('service-unavailable')]);assert.match(body,/The check for Counterfact skill could not finish because the CLI reported a service error\./);assert.match(body,/console\\_unavailable/);});
 test('missing monthly message uses the fallback and one Pacific reset sentence', async () => {
   const output = await fixture('out-of-runs');
   delete output.stdout.error.message;
@@ -342,7 +355,7 @@ test('a partly checked PR names the refused agents beside the notice', async () 
 
 test('a PR with an outage names refused agents under their own headings', async () => {
   const body = comment([await report('service-unavailable', 'A'), await report('out-of-runs', 'B')]);
-  assert.ok(body.includes('### A\n\nCounterfact was unavailable; this pull request was not checked. ' + discussionsHelp + '\n\n### B\n\n'));
+  assert.ok(body.includes('### A\n\nThe check for A could not finish because the CLI reported a service error.\n\nconsole\\_unavailable ' + discussionsHelp + '\n\n### B\n\n'));
 });
 for (const [message, expected] of [
   ["This account has used today's run, and the Free plan includes 1 run a day. Runs are available again tomorrow, January 21, at 12:00 AM Pacific. To keep analyzing today, choose a plan. Choose a plan: https://console.example/plan",
@@ -447,7 +460,7 @@ test('an empty agent and a refused agent each keep their own heading', async () 
 
 test('a refused agent keeps its own heading when another agent had an input error', async () => {
   const body = comment([await report('input-empty-token', 'A'), await report('out-of-runs', 'B')]);
-  assert.match(body, /### A\n\nCounterfact could not check A: /);
+  assert.match(body, /### A\n\nThe check for A did not run because the CLI reported an error\./);
   assert.match(body, /### B\n\nThis check didn't run: /);
 });
 
@@ -459,4 +472,15 @@ for (const [message, expected] of [
 ]) test(`the plain refusal text links the plan once: ${message.slice(-50)}`, () => {
   const outcome = classify({ exitCode: 4, stdout: JSON.stringify({ schemaVersion: 1, error: { message, planUrl: 'https://console.example/plan' } }) });
   assert.equal(plainNotChecked(outcome), expected);
+});
+
+for (const [cause, sentence] of [
+  ['timeout', 'The check for A stopped because the analysis exceeded its 15-minute time limit.'],
+  ['budget', "The check for A stopped because the Action reached its 25-minute time limit."],
+  ['spawn', 'The check for A did not run because the CLI could not start.'],
+  ['unreadable', 'The result of the check for A could not be read.'],
+  ['service', 'The check for A could not finish because the CLI reported a service error.'],
+]) test(`a ${cause} failure describes its own cause`, async () => {
+  const { renderFailure } = await import('../src/render.mjs');
+  assert.equal(renderFailure('A', { kind: 'service', cause, message: 'CLI detail.' }).split('\n\n')[0], sentence);
 });

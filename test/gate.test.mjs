@@ -63,17 +63,18 @@ test('closed requests stay outside check concurrency', async t => {
 });
 
 test('invalid manual input fails before check concurrency', async t => {
-  const { status, output, messages } = await runGate(t, { fixture: 'dispatch-pr-invalid' });
+  const { status, output, messages, summary } = await runGate(t, { fixture: 'dispatch-pr-invalid' });
   assert.equal(status, 1);
   assert.equal(output.allowed, 'false');
   assert.equal(output.kind, 'invalid');
   assert.deepEqual(messages, [['error', copy.prNumberInvalid]]);
+  assert.ok(summary.includes(copy.prNumberInvalid));
 });
 
 test('gate errors fail closed before check concurrency', async t => {
   const github = createFakeGitHub();
   github.permission = async () => { throw Error('offline'); };
-  const { status, output, messages } = await runGate(t, { github });
+  const { status, output, messages, summary } = await runGate(t, { github });
   assert.equal(status, 0);
   assert.equal(output.allowed, 'false');
   assert.equal(output.checkout, 'false');
@@ -81,6 +82,7 @@ test('gate errors fail closed before check concurrency', async t => {
   assert.equal(messages.length, 2);
   assert.match(messages[0][1], /^Counterfact failure detail: step=gate name=Error at=target\.mjs:\d+$/);
   assert.deepEqual(messages[1], ['warning', copy.unexpected('offline')]);
+  assert.ok(summary.includes(copy.unexpected('offline')));
 });
 
 test('gate mode replies to an authorized fork request without allowing the check', async t => {
@@ -393,4 +395,79 @@ for (const mode of ['gate', 'check']) test(`${mode}: invalid retry inputs replac
   assert.doesNotMatch(github.comments[0].body, /will start automatically|capacity-request:/);
   assert.match(github.comments[0].body, /retry inputs were invalid/);
   assert.match(github.comments[0].body, /Earlier findings stay visible/);
+});
+
+
+test('an accepted comment request immediately acknowledges its commit and workflow run in the results comment', async t => {
+  const github = createFakeGitHub();
+  const env = { GITHUB_SERVER_URL: 'https://github.com', GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '1234' };
+  const { output } = await runGate(t, { github, env });
+  assert.equal(output.allowed, 'true'); assert.equal(github.comments.length, 1);
+  const body = github.comments[0].body;
+  assert.match(body, /commit `abc1234`.*running/);
+  assert.ok(body.includes('[workflow run](https://github.com/owner/repo/actions/runs/1234)'));
+});
+
+test('gate failures redact credentials before and after Markdown escaping', async t => {
+  const github = createFakeGitHub();
+  const token = 'ghs_sensitive_token';
+  github.permission = async () => { throw Error(`offline ${token}`); };
+  const result = await runGate(t, { github, env: { CF_ACTION_GITHUB_TOKEN: token } });
+  assert.ok(result.summary.includes('[redacted]'));
+  assert.ok(!result.summary.replaceAll('\\', '').includes(token));
+  assert.ok(!JSON.stringify(result.messages).includes(token));
+});
+
+const runningEnv = { GITHUB_REPOSITORY: 'owner/repo', GITHUB_RUN_ID: '1234' };
+for (const failure of ['closed', 'lookup']) test(`the second gate clears the running reply after ${failure}`, async t => {
+  const github = createFakeGitHub();
+  await runGate(t, { github, env: runningEnv });
+  if (failure === 'closed') github.getPull = async () => ({ open: false, number: 7 });
+  else github.getPull = async () => { throw Error('offline'); };
+  const result = await runGate(t, { mode: 'check', github, env: runningEnv, sleep: async () => {} });
+  assert.equal(result.output.allowed, 'false');
+  assert.doesNotMatch(github.comments[0].body, /is running/);
+  assert.match(github.comments[0].body, /stopped|closed/);
+});
+
+test('a temporary running acknowledgement failure is retried before continuing', async t => {
+  const github = createFakeGitHub(); const create = github.createIssueComment; let writes = 0;
+  github.createIssueComment = async (...args) => { if (++writes === 1) throw Object.assign(Error('offline'), { status: 503 }); return create(...args); };
+  const result = await runGate(t, { github, env: runningEnv, sleep: async () => {} });
+  assert.equal(result.output.allowed, 'true'); assert.equal(writes, 2);
+  assert.equal(result.summary, '');
+});
+
+test('an unavailable acknowledgement says the check is continuing', async t => {
+  const github = createFakeGitHub();
+  github.createIssueComment = async () => { throw Object.assign(Error('offline'), { status: 503 }); };
+  const result = await runGate(t, { github, env: runningEnv, sleep: async () => {} });
+  assert.equal(result.output.allowed, 'true');
+  assert.match(result.summary, /check is continuing/);
+  assert.doesNotMatch(result.summary, /did not run|checked this pull request/);
+});
+
+test('disabling running comments retains the previous silent accepted gate exactly', async t => {
+  const github = createFakeGitHub();
+  const result = await runGate(t, { github, env: { ...runningEnv, CF_ACTION_RUNNING_COMMENT: 'false' } });
+  assert.equal(result.status, 0); assert.equal(result.output.allowed, 'true');
+  assert.deepEqual(github.comments, []); assert.deepEqual(result.messages, []); assert.equal(result.summary, '');
+});
+
+for (const status of [403, 503]) for (const method of ['listIssueComments', 'updateIssueComment']) test(`gate cleanup ${method} HTTP ${status} warns without failing`, async t => {
+  const github = createFakeGitHub();
+  await runGate(t, { github, env: runningEnv });
+  const before = github.comments[0].body;
+  github.getPull = async () => ({ open: false, number: 7 });
+  github[method] = async () => { throw Object.assign(Error('offline'), { status }); };
+  const sleeps = [];
+  const result = await runGate(t, { mode: 'check', github, env: runningEnv, sleep: async ms => sleeps.push(ms) });
+  assert.equal(result.output.allowed, 'false'); assert.equal(result.status, 0);
+  assert.equal(github.comments[0].body, before);
+  assert.deepEqual(sleeps, status === 403 ? [] : [1000, 2000]);
+  assert.equal(result.messages.filter(([kind]) => kind === 'warning').length, 1);
+  for (const text of [JSON.stringify(result.messages), result.summary]) {
+    assert.match(text, /could not verify its running comment/);
+    assert.doesNotMatch(text, /stopped before posting its results|Action encountered an error/);
+  }
 });

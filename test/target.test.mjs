@@ -31,7 +31,7 @@ for (const action of ['opened', 'reopened']) for (const pullFiles of [
   const e = await event('setup-pr');
   e.eventName = 'pull_request'; e.payload.action = action;
   const github = createFakeGitHub({ pullFiles });
-  assert.deepEqual(await resolveTarget(e, github), { mode: 'skip', setupPrOpened: true });
+  assert.deepEqual(await resolveTarget(e, github), { mode: 'skip', setupPrOpened: true, number: 7, headSha: 'setup-head' });
   assert.deepEqual(github.calls, [{ method: 'listPullFiles', args: [7] }]);
 });
 

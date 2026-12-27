@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { readFileSync,readdirSync } from 'node:fs';import YAML from 'yaml';
-test('Action passes inputs only through env, pins actions, and checks out after the gate',()=>{const a=YAML.parse(readFileSync('action.yml','utf8'));assert.equal(a.runs.using,'composite');for(const step of a.runs.steps){if(step.uses)assert.match(step.uses,/@[0-9a-f]{40}$/);if(step.run)assert.doesNotMatch(step.run,/\$\{\{/);}const names=a.runs.steps.map(s=>s.id??s.uses?.split('@')[0]??'run');assert.ok(names.indexOf('gate')<names.indexOf('actions/checkout'));assert.equal(a.runs.steps.find(s=>s.uses?.startsWith('actions/checkout@')).if,"steps.gate.outputs.checkout == 'true'");assert.deepEqual(Object.keys(a.inputs).sort(),['fail-on-new','mode','token']);assert.equal(a.runs.steps.find(s=>s.id==='gate').env.CF_ACTION_GITHUB_TOKEN,'${{ github.token }}');assert.equal(a.runs.steps.at(-1).env.CF_ACTION_TOKEN,'${{ inputs.token }}');assert.match(a.runs.steps.find(s=>s.run?.includes('npm ci')).run,/--ignore-scripts/);assert.equal(a.runs.steps.find(s=>s.uses?.startsWith('actions/checkout@')).with['persist-credentials'],false);});
+test('Action passes inputs only through env, pins actions, and checks out after the gate',()=>{const a=YAML.parse(readFileSync('action.yml','utf8'));assert.equal(a.runs.using,'composite');for(const step of a.runs.steps){if(step.uses)assert.match(step.uses,/@[0-9a-f]{40}$/);if(step.run)assert.doesNotMatch(step.run,/\$\{\{/);}const names=a.runs.steps.map(s=>s.id??s.uses?.split('@')[0]??'run');assert.ok(names.indexOf('gate')<names.indexOf('actions/checkout'));assert.equal(a.runs.steps.find(s=>s.uses?.startsWith('actions/checkout@')).if,"steps.gate.outputs.checkout == 'true'");assert.deepEqual(Object.keys(a.inputs).sort(),['fail-on-new','mode','token']);assert.equal(a.runs.steps.find(s=>s.id==='gate').env.CF_ACTION_GITHUB_TOKEN,'${{ github.token }}');assert.equal(a.runs.steps.find(s=>s.run?.includes('/src/main.mjs')).env.CF_ACTION_TOKEN,'${{ inputs.token }}');assert.match(a.runs.steps.find(s=>s.run?.includes('npm ci')).run,/--ignore-scripts/);assert.equal(a.runs.steps.find(s=>s.uses?.startsWith('actions/checkout@')).with['persist-credentials'],false);});
 test('repository contains only Action runtime, tests, development checks, and approval docs',()=>{const allowed=new Set(['src','test','docs','.github','action.yml','README.md','LICENSE','package.json','package-lock.json','.gitignore','jsconfig.json','eslint.config.mjs']);for(const f of readdirSync('.'))if(!['.git','.artifacts','node_modules','.agents','.aws','.codex'].includes(f))assert.ok(allowed.has(f),f);});
 test('README and Action metadata follow writing rules',()=>{for(const path of ['README.md','action.yml'])assert.doesNotMatch(readFileSync(path,'utf8'),/\u2014|\u2013|\b(very|really|actually|entirely|simply|just|extremely|highly)\b/i);assert.doesNotMatch(readFileSync('README.md','utf8').replace('https://app.counterfactlabs.com/api/ci/setup-started','').replace('https://github.com/counterfact-labs/counterfact-action/discussions',''),/https?:\/\//);assert.equal(readdirSync('.').filter(f=>/^action\.ya?ml$/.test(f)).length,1);});
 
@@ -48,4 +48,29 @@ test('the kind output lists only values a later job can read, in action.yml and 
   assert.equal(action.outputs.kind.description, expected);
   const row = readFileSync('README.md', 'utf8').split('\n').find(line => line.startsWith('| `kind` |'));
   assert.equal(row, '| `kind` | The request kind: `daily`, `pull_request`, or `skip`. An invalid request, such as a `pull-request` input that is not a number, fails the gate step with an error instead. |');
+});
+
+test('daily recovery restores before analysis and saves afterward even when analysis fails', () => {
+  const steps = YAML.parse(readFileSync('action.yml', 'utf8')).runs.steps;
+  const restore = steps.find(s => s.uses?.startsWith('actions/cache/restore@'));
+  const save = steps.find(s => s.uses?.startsWith('actions/cache/save@'));
+  const main = steps.find(s => s.run?.includes('/src/main.mjs'));
+  assert.ok(steps.indexOf(restore) < steps.indexOf(main)); assert.ok(steps.indexOf(main) < steps.indexOf(save));
+  assert.equal(restore.if, "inputs.mode != 'gate' && steps.gate.outputs.kind == 'daily' && env.CF_ACTION_RESULTS_CACHE != 'false'");
+  assert.equal(save.if, 'always() && ' + restore.if);
+  assert.equal(save.with.path, '${{ runner.temp }}/counterfact-results'); assert.equal(restore.with.path, save.with.path);
+  assert.equal(restore.with.key, save.with.key);
+  assert.equal(restore.with['restore-keys'], 'counterfact-results-v1-${{ runner.os }}-${{ github.repository_id }}-');
+  assert.ok(save.with.key.startsWith(restore.with['restore-keys']));
+  assert.ok(save.with.key.endsWith('${{ github.run_id }}-${{ github.run_attempt }}'));
+  assert.equal(restore['continue-on-error'], true); assert.equal(save['continue-on-error'], true);
+});
+
+test('check mode always attempts running-comment cleanup after checkout, install, or analysis failures', () => {
+  const steps = YAML.parse(readFileSync('action.yml', 'utf8')).runs.steps;
+  const cleanup = steps.find(s => s.run?.includes('/src/finish.mjs'));
+  assert.ok(cleanup);
+  assert.equal(cleanup.if, "always() && inputs.mode != 'gate' && env.CF_ACTION_RUNNING_COMMENT != 'false'");
+  assert.ok(steps.indexOf(cleanup) > steps.findIndex(s => s.run?.includes('/src/main.mjs')));
+  assert.equal(cleanup.env.CF_ACTION_GITHUB_TOKEN, '${{ github.token }}');
 });

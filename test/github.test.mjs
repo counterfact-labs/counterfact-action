@@ -65,3 +65,24 @@ test('workflow history maps immutable run metadata and paginates runs and check 
   assert.deepEqual((await g.listWorkflowRuns('counterfact.yml', raw.created_at)).map(run => run.number), [10, 12]);
   assert.deepEqual(await g.listWorkflowRunJobs(1000), [{ name: 'gate', conclusion: 'success' }, { name: 'check', conclusion: 'success' }]);
 });
+
+test('setup file reads use the accepted PR commit', async t => {
+  const g = await gh(t, (req, res) => {
+    assert.equal(req.url, '/repos/owner/repo/contents/counterfact.yml?ref=setup%2Fhead');
+    return json(res, { type: 'file', encoding: 'base64', content: Buffer.from('version: 1\n').toString('base64') });
+  });
+  assert.equal(await g.getFileContent('counterfact.yml', 'setup/head'), 'version: 1\n');
+});
+
+test('setup stats individual paths without requesting a repository-wide tree and follows file symlinks', async t => {
+  const urls = [];
+  const g = await gh(t, (req, res) => {
+    urls.push(req.url);
+    if (req.url.includes('/contents/link.md?')) json(res, { type: 'symlink', target: 'prompt.md' });
+    else if (req.url.includes('/contents/prompt.md?')) json(res, { type: 'file' });
+    else json(res, { message: 'Repository tree is truncated' }, 500);
+  });
+  const stat = await g.statPath('link.md', 'abc');
+  assert.equal(stat.isFile(), true); assert.equal(stat.isDirectory(), false);
+  assert.equal(urls.length, 2); assert.ok(urls.every(url => url.includes('/contents/')));
+});

@@ -6,7 +6,7 @@ export const validCapacityRequest = value => typeof value === 'string' && /^[1-9
 export const capacityWorkflow = env => env.GITHUB_WORKFLOW_REF?.match(/\/\.github\/workflows\/([^/@]+)@(.+)$/);
 export const capacityRunTitle = (run, number) => run?.title?.match(TITLE)?.[2] === String(number);
 
-export async function retryGitHubRead(operation, sleep = delay) {
+export async function retryGitHub(operation, sleep = delay) {
   for (let attempt = 0; ; attempt++) {
     try { return await operation(); }
     catch (error) {
@@ -18,7 +18,7 @@ export async function retryGitHubRead(operation, sleep = delay) {
 }
 
 export async function acceptCapacityRequest({ github, target, env, request, sleep = delay }) {
-  const read = operation => retryGitHubRead(operation, sleep);
+  const read = operation => retryGitHub(operation, sleep);
   const refuse = reason => ({ accepted: false, reason });
   // GitHub always supplies the run id; local consumers can omit workflow metadata.
   if (!env.GITHUB_RUN_ID) return { accepted: true, reason: null };

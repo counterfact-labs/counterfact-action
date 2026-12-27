@@ -13,8 +13,11 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 function keys(value, allowed, where) {
   for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(copy.configUnknownKey(key, where));
 }
-/** @returns {{agents: Agent[]}} */
-export function parseConfig(text, workspace = process.cwd(), env = process.env) {
+/**
+ * @param {(path: string) => {isDirectory: () => boolean}} stat
+ * @returns {{agents: Agent[]}}
+ */
+export function parseConfig(text, workspace = process.cwd(), env = process.env, stat = statSync) {
   const picking = env.CF_CI_FILE_PICKING !== '0';
   let config;
   try { config = YAML.parse(text, { prettyErrors: true, uniqueKeys: true, maxAliasCount: 50 }); }
@@ -44,7 +47,7 @@ export function parseConfig(text, workspace = process.cwd(), env = process.env) 
       if (normalized.length > MAX_PATH_LENGTH) fail(copy.configPathLength(name));
       let folder = false;
       if (picking) {
-        try { folder = statSync(path.join(workspace, normalized)).isDirectory(); }
+        try { folder = stat(path.join(workspace, normalized)).isDirectory(); }
         catch (error) { if (file.role === undefined) fail(copy.configFileMissing(name, normalized), error); }
       }
       if (!folder && !['prompt', 'tools', 'model-calling code', 'config', 'other'].includes(file.role)) fail(copy.configRole(value, name, file.role));
@@ -62,11 +65,12 @@ export async function loadConfig(workspace, read = readFile, env = process.env) 
   catch (error) { if (error.code === 'ENOENT') fail(copy.configMissing); throw error; }
   return parseConfig(text, workspace, env);
 }
-export function assertFilesExist(agents, workspace, exists = existsSync) {
+export const isAgentPath = (file, stat) => Boolean(stat && (file.folder ? stat.isDirectory() : stat.isFile()));
+export function assertFilesExist(agents, workspace, exists = existsSync, stat = statSync) {
   for (const agent of agents) for (const file of agent.files) {
     const fullPath = path.join(workspace, file.path);
     let regular = false, cause;
-    try { regular = exists(fullPath) && (file.folder ? statSync(fullPath).isDirectory() : statSync(fullPath).isFile()); } catch (error) { cause = error; }
+    try { regular = exists(fullPath) && isAgentPath(file, stat(fullPath)); } catch (error) { cause = error; }
     if (!regular) fail(copy.configFileMissing(agent.name, file.path), cause);
   }
 }

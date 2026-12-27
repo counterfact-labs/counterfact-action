@@ -5,6 +5,7 @@ import { copy } from './copy.mjs';
 
 /**
  * @param {import('./config.mjs').Agent} agent
+ * @param {Pick<typeof defaultFs, 'lstat' | 'readdir'>} fs
  * @returns {Promise<Array<{path: string, role: string, source?: 'folder'}>>}
  */
 export async function expandAgentFiles(agent, workspace, fs = defaultFs) {

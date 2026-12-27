@@ -16,6 +16,41 @@ export function failureMessage(message, format = text => text) {
 }
 
 export const copy = Object.freeze({
+  // Proposed. Arya approval pending.
+  actionStopped: 'This check stopped because the Action encountered an error.',
+  configStopped: 'This check did not run because counterfact.yml needs a correction.',
+  failureCause: (name, cause) => ({
+    input: `The check for ${name} did not run because the CLI reported an error.`,
+    service: `The check for ${name} could not finish because the CLI reported a service error.`,
+    timeout: `The check for ${name} stopped because the analysis exceeded its 15-minute time limit.`,
+    budget: `The check for ${name} stopped because the Action reached its 25-minute time limit.`,
+    spawn: `The check for ${name} did not run because the CLI could not start.`,
+    unreadable: `The result of the check for ${name} could not be read.`,
+  })[cause] ?? `The result of the check for ${name} could not be read.`,
+  runningCommentFailed: message => `Counterfact could not post its running comment: ${message}. The check is continuing. Results will be in the job summary if the final comment cannot be posted.`,
+  runningStopped: 'This requested check stopped before posting its results. Follow the workflow run for the outcome, then comment /counterfact to request another check.',
+  runningCleanupFailed: 'Counterfact could not verify its running comment. Follow the workflow run for the outcome.',
+  comparisonUnavailable: 'The comparison with the default branch could not be made, so these findings use the recorded baseline and its freshness could not be verified.',
+  checkRunning: (sha, url) => `The check for commit \`${sha}\` is running. This comment will show the results when it finishes. Follow the [workflow run](${url}) for progress.`,
+  setupValid: 'Counterfact setup looks right. The first check with this configuration runs after merge. If it does not start by itself, run `gh workflow run counterfact.yml`.',
+  setupInvalid: 'Counterfact setup needs a correction. Fix the problem in counterfact.yml, then reopen this pull request to validate setup again.',
+  setupCommentFailed: 'Counterfact could not post its setup validation comment. Read the validation outcome in the job summary, then run this workflow again to post it.',
+  setupUnavailable: 'Counterfact could not validate setup because GitHub could not provide the files needed for validation. Run this workflow again to validate setup.',
+  setupDirectoryLimit: path => `GitHub's listing for folder "${path}" reached its 1,000-entry limit. List individual files or smaller folders in counterfact.yml, then reopen this pull request to validate setup again.`,
+  setupReportAccepted: 'Counterfact setup pull request report was sent and accepted.',
+  setupReportSkipped: reason => `Counterfact setup pull request report was not sent because ${reason}.`,
+  setupReportRejected: reason => `Counterfact setup pull request report was not accepted because ${reason}.`,
+  setupReportFilesUnavailable: 'the setup pull request files could not be read',
+  setupReportDisabled: 'setup reporting is disabled',
+  setupReportPermission: 'id-token: write permission is missing',
+  setupReportHttp: status => `the service returned HTTP ${status}`,
+  setupReportTimeout: 'the request timed out',
+  setupReportRequestFailed: 'the report request failed',
+  setupReportIdentityFailed: 'the identity token request failed',
+  setupReportIdentityTimeout: 'the identity token request timed out',
+  resultsSaveFailed: 'Counterfact could not retain these results for publication recovery. The findings are in this job summary.',
+  resultsRestoreFailed: "Counterfact could not recover the recorded findings. Any findings already in the issue are kept. Findings return after the agent's files change and Counterfact checks the agent again.",
+  resultsRestoreQuiet: 'Counterfact could not recover the recorded results. The issue is absent or closed.',
   // Owner-supplied verbatim in the original Action brief, December 26, 2026 (these three messages only).
   capacityWaiting: seconds => `Counterfact is at capacity, so this check is waiting and will start automatically. Next try in ${seconds} seconds.`,
   capacityRedispatched: minutes => `Counterfact is still at capacity. A new run of this check will start automatically in ${minutes} minutes.`,
@@ -177,10 +212,10 @@ export const copy = Object.freeze({
   cliUnavailable: (version) => failureMessage(`The Counterfact CLI ${version} could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry.`),
   // Approved (Spec sentences retain their approved wording).
   unexpected: (message) => failureMessage(`The Counterfact Action stopped unexpectedly, so nothing was checked: ${message}`),
-  // Approved (Spec sentences retain their approved wording).
-  commentFailed: (message) => failureMessage(`Counterfact checked this pull request but could not post its comment: ${message}`),
-  // Approved (Spec sentences retain their approved wording).
-  issueFailed: (branch, message) => failureMessage(`Counterfact checked ${branch} but could not update its issue: ${message}`),
+  // Proposed. Arya approval pending.
+  commentFailed: (message) => failureMessage(`Counterfact could not post its comment: ${message}`),
+  // Proposed. Arya approval pending.
+  issueFailed: (branch, message) => failureMessage(`Counterfact could not update its issue for ${branch}: ${message}`),
   // Approved (Spec sentences retain their approved wording).
   noAgentFiles: "No agent files changed",
   // Approved (Spec sentences retain their approved wording).

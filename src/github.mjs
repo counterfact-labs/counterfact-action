@@ -2,6 +2,9 @@ import { copy } from './copy.mjs';
 export class GitHubError extends Error {
   constructor(status, message) { super(message); this.name = 'GitHubError'; this.status = status; }
 }
+export class GitHubDirectoryLimitError extends GitHubError {
+  constructor(path) { super(422, copy.setupDirectoryLimit(path)); this.name = 'GitHubDirectoryLimitError'; }
+}
 const paths = files => files.flatMap(f => f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]);
 export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, fetch: request = globalThis.fetch, timeoutMs = 15_000 }) {
   const base = `${apiUrl.replace(/\/$/, '')}/repos/${repo}`;
@@ -28,7 +31,31 @@ export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, f
   const get = async url => (await api(`${base}${url}`)).data;
   const write = async (url, method, body) => (await api(`${base}${url}`, method, body)).data;
   const workflowRun = run => ({ id: run.id, number: run.run_number, attempt: run.run_attempt, title: run.display_title, event: run.event, createdAt: run.created_at });
+  const content = (path, ref) => get(`/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`);
+  const fileStat = data => ({ isDirectory: () => Array.isArray(data), isFile: () => !Array.isArray(data) && data.type === 'file', isSymbolicLink: () => data.type === 'symlink' });
   return {
+    async statPath(path, ref, follow = true) {
+      let data = await content(path, ref);
+      // GitHub returns a file's target for ordinary symlinks. Resolve other in-repository links explicitly.
+      for (let depth = 0; follow && data.type === 'symlink' && depth < 10; depth++) {
+        const { posix } = await import('node:path');
+        path = posix.normalize(posix.join(posix.dirname(path), data.target));
+        if (path.startsWith('../') || path.startsWith('/')) throw new GitHubError(404, 'Missing path');
+        data = await content(path, ref);
+      }
+      return fileStat(data);
+    },
+    async listDirectory(path, ref) {
+      const data = await content(path, ref);
+      if (!Array.isArray(data)) throw new GitHubError(0, copy.githubPagesIncomplete);
+      if (data.length >= 1000) throw new GitHubDirectoryLimitError(path);
+      return data.map(entry => ({ name: entry.name, isDirectory: () => entry.type === 'dir', isFile: () => entry.type === 'file', isSymbolicLink: () => entry.type === 'symlink' }));
+    },
+    async getFileContent(path, ref) {
+      const data = await content(path, ref);
+      if (data.type !== 'file' || data.encoding !== 'base64' || typeof data.content !== 'string') throw new GitHubError(0, copy.setupUnavailable);
+      return Buffer.from(data.content, 'base64').toString('utf8');
+    },
     async getWorkflowRun(id) { return workflowRun(await get(`/actions/runs/${encodeURIComponent(id)}`)); },
     async listWorkflowRuns(workflow, since) { return (await pages(`${base}/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=100&created=${encodeURIComponent('>=' + since)}`, 30, data => data.workflow_runs)).map(workflowRun); },
     async listWorkflowRunJobs(id) { return await pages(`${base}/actions/runs/${encodeURIComponent(id)}/jobs?per_page=100&filter=all`, 30, data => data.jobs); },
