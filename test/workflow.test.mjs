@@ -124,7 +124,7 @@ test('setup pull request starts gate but never enters check concurrency', async 
 
 test('setup-started curl comes after Before you start and before the first file', () => {
   const readme = readFileSync('README.md', 'utf8');
-  const step = 'First, run:\n\n```sh\ncurl -fsS -X POST https://app.counterfactlabs.com/api/ci/setup-started \\\n  -d "repository=$(gh repo view --json nameWithOwner -q .nameWithOwner)" \\\n  -d "github_user=$(gh api user -q .login)" || true\n```\n\n';
+  const step = 'First, run this command. It tells Counterfact that setup has started, so we can help if it doesn\'t finish. It sends the repository name and your GitHub username.\n\n```sh\ncurl -fsS -X POST https://app.counterfactlabs.com/api/ci/setup-started \\\n  -d "repository=$(gh repo view --json nameWithOwner -q .nameWithOwner)" \\\n  -d "github_user=$(gh api user -q .login)" || true\n```\n\n';
   const start = readme.indexOf(step);
   assert.ok(start > readme.indexOf('### Before you start'));
   assert.equal(readme.slice(start + step.length).startsWith('Add `counterfact.yml`'), true);
