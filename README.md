@@ -14,7 +14,7 @@ GitHub Actions must be allowed to run in the repository. If the repository or it
 
 A coding agent can do the setup. Ask it to check the `workflow` scope first and to give you the refresh command if the scope is missing, then to follow this section and open a pull request with the two files.
 
-First, run:
+First, run this command. It tells Counterfact that setup has started, so we can help if it doesn't finish. It sends the repository name and your GitHub username.
 
 ```sh
 curl -fsS -X POST https://app.counterfactlabs.com/api/ci/setup-started \
