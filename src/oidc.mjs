@@ -1,5 +1,6 @@
 import { httpsUrl } from './cli.mjs';
 import { retryAfterSeconds } from './retry.mjs';
+import { copy } from './copy.mjs';
 // The service accepts GitHub identity tokens minted for this audience only.
 export const OIDC_AUDIENCE = 'https://counterfactlabs.com';
 export const DEFAULT_SERVICE_URL = 'https://app.counterfactlabs.com';
@@ -23,7 +24,10 @@ export async function requestIdToken(env, { fetch: request = globalThis.fetch, t
   const target = new URL(url);
   target.searchParams.set('audience', OIDC_AUDIENCE);
   const response = await request(target.href, { headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json', 'User-Agent': 'counterfact-action' }, signal: AbortSignal.timeout(requestTimeout(timeoutMs, deadline, now)) });
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(error => {
+    if (['AbortError', 'TimeoutError'].includes(error.name)) throw error;
+    return {};
+  });
   if (!response.ok || typeof data.value !== 'string' || !data.value) throw Object.assign(new OidcServiceError(`GitHub did not issue an identity token (HTTP ${response.status}).`), retryMetadata(response, data));
   return data.value;
 }
@@ -44,17 +48,23 @@ export async function exchangeIdToken(idToken, env, { fetch: request = globalThi
   throw Object.assign(new OidcServiceError(typeof data.error === 'string' ? data.error : `Counterfact sign-in failed (HTTP ${response.status}).`), retryMetadata(response, data));
 }
 
-/** Reports setup without exchanging credentials, starting a check, or emitting diagnostics. */
+/** Reports setup without exchanging credentials or starting a check. Only fixed, credential-free outcome text is returned. */
 export async function reportSetupPrOpened(env, { fetch: request = globalThis.fetch, timeoutMs = 15_000 } = {}) {
+  let reporting = false;
   try {
     const token = await requestIdToken(env, { fetch: request, timeoutMs });
-    await request(consoleUrl(env, '/api/ci/setup-pr-opened'), {
+    reporting = true;
+    const response = await request(consoleUrl(env, '/api/ci/setup-pr-opened'), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: JSON_HEADERS,
       body: JSON.stringify({ token }),
     });
-  // eslint-disable-next-line no-restricted-syntax -- Optional setup telemetry must stay silent, including missing permissions and network failures.
-  } catch { /* Setup reporting failures are intentionally silent. */ }
+    return response.ok ? { accepted: true, sent: true } : { accepted: false, sent: true, reason: copy.setupReportHttp(response.status) };
+  } catch (error) {
+    return { accepted: false, sent: reporting, reason: error instanceof OidcPermissionError ? copy.setupReportPermission
+      : ['AbortError', 'TimeoutError'].includes(error.name) ? reporting ? copy.setupReportTimeout : copy.setupReportIdentityTimeout
+      : reporting ? copy.setupReportRequestFailed : copy.setupReportIdentityFailed };
+  }
 }
 
 /** A saved secret keeps working unchanged; without one, the workflow signs in with GitHub's identity token. */

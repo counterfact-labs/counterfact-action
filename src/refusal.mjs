@@ -33,13 +33,14 @@ export const currentDailyMarkers = (body, date) => refusalMarkers(body).filter(m
 export function currentRefusalNotice(body, date, now) {
   const header = (body ?? '').split('<!-- counterfact-agent:')[0];
   const paragraphs = header.split('\n\n');
+  const carryNote = notice => notice + (paragraphs.includes(copy.lastCheckNote.trim()) && !notice.includes(copy.lastCheckNote.trim()) ? copy.lastCheckNote : '');
   const daily = paragraphs.find(part => part.startsWith(copy.dailyNotChecked(date)));
-  if (daily) return daily;
+  if (daily) return carryNote(daily);
   const found = paragraphs.find(part => part.startsWith(copy.tonightNotChecked) || part.startsWith(copy.legacyTonightNotChecked));
   if (!found) return null;
   const notice = found.startsWith(copy.legacyTonightNotChecked) ? copy.tonightNotChecked + found.slice(copy.legacyTonightNotChecked.length) : found;
   const marker = refusalMarkers(header).filter(marker => !keyOf(marker).startsWith('daily:')).at(-1);
   const key = marker ? keyOf(marker) : '';
   const active = key.startsWith('period:') ? Date.parse(key.slice(7)) > now : key === `month:${monthOf(date)}`;
-  return active ? notice : null;
+  return active ? carryNote(notice) : null;
 }

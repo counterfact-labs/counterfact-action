@@ -16,7 +16,7 @@ export async function runGate(t, { fixture = 'comment-request', github = createF
     env: {
       CF_ACTION_MODE: mode,
       GITHUB_EVENT_NAME: eventName ?? (fixture.startsWith('dispatch') ? 'workflow_dispatch' : fixture.startsWith('comment') ? 'issue_comment' : fixture === 'pull-request' ? 'pull_request' : fixture),
-      GITHUB_EVENT_PATH: eventPath, GITHUB_SHA: 'default-sha', GITHUB_OUTPUT: join(dir, 'output'),
+      GITHUB_EVENT_PATH: eventPath, GITHUB_SHA: 'default-sha', GITHUB_OUTPUT: join(dir, 'output'), GITHUB_STEP_SUMMARY: join(dir, 'summary'),
       ...env,
     },
     github, fetch, now, sleep, annotate: (...args) => messages.push(args),
@@ -25,5 +25,8 @@ export async function runGate(t, { fixture = 'comment-request', github = createF
     const separator = line.indexOf('=');
     return [line.slice(0, separator), line.slice(separator + 1)];
   }));
-  return { status, output, messages, github };
+  let summary = '';
+  try { summary = await readFile(env.GITHUB_STEP_SUMMARY ?? join(dir, 'summary'), 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  return { status, output, messages, github, summary };
 }

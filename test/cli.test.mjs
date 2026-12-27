@@ -7,7 +7,7 @@ test('resolves new and fixed findings',async()=>{const f=await fixture('pr-new-a
 test('unchanged keeps baseline commit and time',async()=>{const f=await fixture('daily-unchanged');assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}).result.baseline,f.stdout.ci.baseline);});
 test('out of runs validates URL and reset time',async()=>{const f=await fixture('out-of-runs');for(const url of ['http://bad','javascript:alert(1)','not a URL']){f.stdout.error.planUrl=url;f.stdout.error.resetsAt='bad';const o=classify({...f,stdout:JSON.stringify(f.stdout)});assert.equal(o.planUrl,null);assert.equal(o.resetsAt,null);}});
 test('done without ci or unknown comparison is not retryable',async()=>{const f=await fixture('done-without-ci');for(const ci of [null,{comparison:'unknown'}]){f.stdout.ci=ci;assert.equal(classify({...f,stdout:JSON.stringify(f.stdout)}).retryable,false);}});
-test('malformed finding arrays in a saved result are not retried',async()=>{const f=await fixture('pr-new-and-fixed');f.stdout.findings='wrong';assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}),{kind:'service',message:"Counterfact's output could not be read.",retryable:false,unreadableField:'findings'});});
+test('malformed finding arrays in a saved result are not retried',async()=>{const f=await fixture('pr-new-and-fixed');f.stdout.findings='wrong';assert.deepEqual(classify({...f,stdout:JSON.stringify(f.stdout)}),{kind:'service',cause:'unreadable',message:"Counterfact's output could not be read.",retryable:false,unreadableField:'findings'});});
 for (const fields of [{}, { severity: null }, { severity: 'critical', headline: 'Short title', ifLeft: 'Customers lose time.' }, { severity: 'unknown', headline: '', ifLeft: '' }]) test(`optional finding presentation fields parse: ${JSON.stringify(fields)}`, async () => {
   const output = await fixture('pr-new-and-fixed');
   for (const finding of [...output.stdout.findings, ...output.stdout.fixedFindings]) {
@@ -23,7 +23,7 @@ for (const list of ['findings', 'fixedFindings']) for (const fields of [{ severi
   const output = await fixture('pr-new-and-fixed');
   Object.assign(output.stdout[list][0], fields);
   assert.deepEqual(classify({ ...output, stdout: JSON.stringify(output.stdout) }), {
-    kind: 'service', message: "Counterfact's output could not be read.", retryable: false, unreadableField: list,
+    kind: 'service', cause: 'unreadable', message: "Counterfact's output could not be read.", retryable: false, unreadableField: list,
   });
 });
 test('timeout is a service failure that cannot be retried',async()=>{const o=await fakeOptions();o.env.CF_FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100,killGraceMs:100})).kind,'service');});
@@ -118,7 +118,7 @@ for (const fields of [
   const f = await fixture('daily-recorded-clean');
   Object.assign(f.stdout, fields);
   assert.deepEqual(classify({ ...f, stdout: JSON.stringify(f.stdout) }), {
-    kind: 'service', message: "Counterfact's output could not be read.", retryable: false, unreadableField: Object.keys(fields)[0],
+    kind: 'service', cause: 'unreadable', message: "Counterfact's output could not be read.", retryable: false, unreadableField: Object.keys(fields)[0],
   });
 });
 
@@ -154,7 +154,7 @@ test('human lines around the JSON result do not hide it', async () => {
 });
 test('output with no JSON result of this schema is not retried', () => {
   for (const stdout of ['Full results: https://example.test\n', '{"schemaVersion":2,"status":"done"}\nFull results: x\n', '[1]\nnull\n"text"\n'])
-    assert.deepEqual(classify({ exitCode: 0, stdout }), { kind: 'service', message: "Counterfact's output could not be read.", retryable: false });
+    assert.deepEqual(classify({ exitCode: 0, stdout }), { kind: 'service', cause: 'unreadable', message: "Counterfact's output could not be read.", retryable: false, diagnostics: stdout.trim() });
 });
 
 for (const [code, message, seconds] of [
@@ -193,4 +193,33 @@ for (const raw of [
 test('a failed result with an analysis id cannot launch another analysis', () => {
   const result = classify({ exitCode: 3, stdout: JSON.stringify({ schemaVersion: 1, status: 'failed', checkId: 'already-spent-a-run', error: { class: 'service_error', code: 'unavailable', message: 'lost analysis' } }) });
   assert.equal(result.retryable, false);
+});
+
+for (const fields of [{ timedOut: true }, { spawnError: 'ENOENT' }, {}]) test(`early CLI failures preserve their diagnostics: ${JSON.stringify(fields)}`, () => {
+  const outcome = classify({ exitCode: 1, stdout: 'npx download failed', stderr: 'npm ERR! E404 package unavailable', ...fields });
+  assert.ok(outcome.diagnostics.includes('npm ERR! E404 package unavailable'));
+  if (!Object.keys(fields).length) assert.ok(outcome.diagnostics.includes('npx download failed'));
+});
+
+for (const [raw, cause] of [
+  [{ exitCode: null, stdout: '', timedOut: true }, 'timeout'],
+  [{ exitCode: null, stdout: '', spawnError: 'ENOENT' }, 'spawn'],
+  [{ exitCode: 1, stdout: 'bad output' }, 'unreadable'],
+  [{ exitCode: 3, stdout: JSON.stringify({ schemaVersion: 1, status: 'failed', error: { class: 'service_error', message: 'offline' } }) }, 'service'],
+  [{ exitCode: 1, stdout: JSON.stringify({ schemaVersion: 1, status: 'failed', error: { class: 'input_error', message: 'bad config' } }) }, 'input'],
+]) test(`CLI classification records the ${cause} cause`, () => {
+  assert.equal(classify(raw).cause, cause);
+});
+
+test('published CLI diagnostics omit realistic progress and duplicated message lines and have a bound', () => {
+  const message = "Counterfact couldn't find an agent prompt in this folder. Add the prompt to counterfact.yml and try again.";
+  const outcome = classify({ exitCode: 1, stdout: JSON.stringify({ schemaVersion: 1, error: { class: 'input_error', message } }), stderr: `Elapsed: 2m. Estimated finish: 3m.\r${message}\nAGENTS.md: the file is classified as repository guidance [coding-guide]\n${'diagnostic '.repeat(7000)}` });
+  assert.doesNotMatch(outcome.diagnostics, /Elapsed|Estimated finish|couldn't find/);
+  assert.ok(outcome.diagnostics.startsWith('AGENTS.md:'));
+  assert.ok(outcome.diagnostics.length <= 2000);
+});
+
+for (const stage of ['Preparing the analysis.', 'Analyzing the agent.', 'Saving the results.']) test(`diagnostics drop the pinned CLI progress line: ${stage}`, async () => {
+  const { failureDiagnostics } = await import('../src/cli.mjs');
+  assert.equal(failureDiagnostics(`${stage} Elapsed: 4 seconds. Estimated finish: 12/27/2026, 12:03:00 PM PST.\nAGENTS.md: repository guidance`), 'AGENTS.md: repository guidance');
 });

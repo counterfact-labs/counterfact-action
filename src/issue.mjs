@@ -1,6 +1,6 @@
 import { copy, pacificDate } from './copy.mjs';
 import { toInertText } from './inert.mjs';
-import { codeText, renderFindings, renderFiles, renderNotChecked, fitToLimit } from './render.mjs';
+import { codeText, renderFindings, renderFiles, renderNotChecked, renderFailure, fitToLimit } from './render.mjs';
 import { refusalMarker, refusalMarkers, currentDailyMarkers, currentRefusalNotice } from './refusal.mjs';
 export function parseSections(body) {
   const sections = new Map();
@@ -13,10 +13,21 @@ export function parseSections(body) {
   }
   return sections;
 }
+export function hasRecordedSection(body, name, commit) {
+  const section = parseSections(body ?? '').get(name);
+  return typeof commit === 'string' && section?.match(/^Counterfact checked commit `([^`]+)` on /m)?.[1] === commit.slice(0, 7);
+}
+const isQuietIssue = (previous, body = previous?.body ?? '') => previous?.state !== 'open' && !body.includes(copy.findingsHeading);
+export function resultsRecoveryNotice(previous, unrecovered) {
+  if (!unrecovered.some(({ name, commit }) => !hasRecordedSection(previous?.body, name, commit))) return null;
+  return previous?.state !== 'open'
+    ? { kind: 'log', message: copy.resultsRestoreQuiet }
+    : { kind: 'warning', message: copy.resultsRestoreFailed };
+}
 const STARTED = /^<!-- counterfact-started:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) -->\n/;
 const startedOf = section => section?.match(STARTED)?.[1] ?? null;
 const validStart = value => typeof value === 'string' && STARTED.test(`<!-- counterfact-started:${value} -->\n`);
-export function renderIssue({ previousBody, branch, date, agents, now = Date.now(), oncePerPeriod = true }) {
+export function renderIssue({ previousBody, branch, date, agents, failure = null, now = Date.now(), oncePerPeriod = true, failurePosts = true }) {
   const previous = parseSections(previousBody ?? '');
   // Overlapping runs can finish out of order; a result from a check that started earlier than the one shown is dropped.
   const isCurrent = a => { const shown = startedOf(previous.get(a.name)); return !shown || !validStart(a.startedAt) || a.startedAt >= shown; };
@@ -31,14 +42,25 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
   const refusalShown = marker && (markers.includes(marker) || dailyNoticeShown);
   if (marker && !refusalShown) markers.push(marker);
   const parts = [copy.issueMarker, ...markers, copy.issueIntro(codeText(branch))];
-  let notice = (service || refused) ? previousNotice : null;
-  if (refused && !oncePerPeriod) notice = renderNotChecked(refused.outcome, copy.dailyNotChecked(date), true) + copy.lastCheckNote;
-  else if (refused && !refusalShown) notice = renderNotChecked(refused.outcome, refused.outcome.runsExhausted ? copy.tonightNotChecked : copy.dailyNotChecked(date)) + (previous.size ? copy.lastCheckNote : '');
-  // Legacy output lists both failures. Once-per-period notices take priority so
-  // subsequent outages cannot replace them with a new dated line each night.
-  if (service?.outcome.capacityNotice) parts.push(service.outcome.capacityNotice + (previous.size ? copy.lastCheckNote : ''));
-  else if (service && (!oncePerPeriod || !notice)) parts.push(copy.dailyUnavailable(date, copy.lastCheckNote));
-  if (notice) parts.push(notice);
+  const checkFailed = Boolean(failure || current.some(agent => ['service', 'input'].includes(agent.outcome.kind)));
+  const sharedNote = failurePosts && checkFailed;
+  const inlineNote = sharedNote ? '' : copy.lastCheckNote;
+  let notice = (service || refused || (failurePosts && checkFailed)) ? previousNotice : null;
+  if (refused && !oncePerPeriod) notice = renderNotChecked(refused.outcome, copy.dailyNotChecked(date), true) + inlineNote;
+  else if (refused && !refusalShown) notice = renderNotChecked(refused.outcome, refused.outcome.runsExhausted ? copy.tonightNotChecked : copy.dailyNotChecked(date)) + (previous.size ? inlineNote : '');
+  if (!failurePosts && service?.outcome.capacityNotice) parts.push(service.outcome.capacityNotice + (previous.size ? copy.lastCheckNote : ''));
+  else if (!failurePosts && service && (!oncePerPeriod || !notice)) parts.push(copy.dailyUnavailable(date, copy.lastCheckNote));
+  if (failurePosts && service?.outcome.capacityNotice) parts.push(service.outcome.capacityNotice);
+  for (const failed of current.filter(agent => failurePosts && agent.outcome.kind === 'service' && !agent.outcome.capacityNotice)) {
+    parts.push(renderFailure(failed.name, failed.outcome));
+  }
+  if (notice) parts.push(sharedNote ? notice.replace(copy.lastCheckNote, '') : notice);
+  for (const agent of current.filter(agent => failurePosts && agent.outcome.kind === 'input')) parts.push(renderFailure(agent.name, agent.outcome));
+  if (failure) parts.push(failure);
+  if (sharedNote && previous.size) parts.push(copy.lastCheckNote.trim());
+  if (failure) {
+    for (const [name, section] of previous) if (!agents.some(agent => agent.name === name)) parts.push(`${copy.sectionStart(Buffer.from(name).toString('base64url'))}\n${section}\n${copy.sectionEnd}`);
+  }
   for (const agent of agents) {
     const { outcome } = agent;
     let section = previous.get(agent.name);
@@ -48,7 +70,7 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
     } else if (current.includes(agent) && outcome.kind === 'ok' && outcome.result.comparison === 'recorded') {
       const started = validStart(agent.startedAt) ? `<!-- counterfact-started:${agent.startedAt} -->\n` : '';
       const findings = outcome.result.analyzedFiles?.length === 0 ? copy.noFilesToCheck : outcome.result.findings.length ? copy.findingsHeading + '\n\n' + renderFindings(outcome.result.findings, Infinity).text : copy.noFindings;
-      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), date), findings, renderFiles(outcome.result)].filter(Boolean).join('\n\n');
+      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), validStart(agent.startedAt) ? pacificDate(agent.startedAt) : date), findings, renderFiles(outcome.result)].filter(Boolean).join('\n\n');
     } else if (!section && outcome.kind === 'ok' && outcome.result.comparison === 'unchanged') {
       const baseline = outcome.result.baseline;
       section = [copy.agentHeading(toInertText(agent.name)), copy.unchangedNoSection(codeText(baseline?.commit?.slice(0, 7)), baseline?.recordedAt ? pacificDate(baseline.recordedAt) : date), renderFiles(outcome.result)].filter(Boolean).join('\n\n');
@@ -78,7 +100,7 @@ export async function upsertIssue(github, body) {
 // An issue a maintainer closed while it listed findings stays closed and is updated in place.
 const CLOSED_CLEAN = '\n<!-- counterfact-action:closed-clean -->';
 const ALLOWANCE_ONLY = '\n\n<!-- counterfact-action:allowance-only -->';
-export async function publishIssue(github, { previous, body, clean, runsExhausted = false, capacityWaiting = false, oncePerPeriod = true }) {
+export async function publishIssue(github, { previous, body, clean, failed = false, runsExhausted = false, capacityWaiting = false, oncePerPeriod = true }) {
   if (oncePerPeriod && body === null && !clean) return 'unchanged';
   // Exhausted accounts get one notice per period. Capacity waits can also open a notice-only issue.
   const newPeriod = oncePerPeriod && runsExhausted && refusalMarkers(body).some(marker => !refusalMarkers(previous?.body).includes(marker));
@@ -87,16 +109,19 @@ export async function publishIssue(github, { previous, body, clean, runsExhauste
     if (previous) { await github.updateIssue(previous.number, body, previous.state === 'closed' ? 'open' : undefined); return previous.state === 'closed' ? 'reopened' : 'updated'; }
     await github.createIssue(copy.issueTitle, body); return 'created';
   }
-  if (capacityWaiting && body !== null && !body.includes(copy.findingsHeading)) {
+  if (failed && previous?.state === 'closed' && previous.body.endsWith(CLOSED_CLEAN) && body !== null) {
+    await github.updateIssue(previous.number, body.replace(CLOSED_CLEAN, ''), 'open'); return 'reopened';
+  }
+  if ((capacityWaiting || failed) && body !== null && !body.includes(copy.findingsHeading)) {
     if ((!previous || !previous.body.includes(copy.findingsHeading)) && !body.endsWith(ALLOWANCE_ONLY) && !body.endsWith(CLOSED_CLEAN)) body += ALLOWANCE_ONLY;
     if (previous) await github.updateIssue(previous.number, body);
     else await github.createIssue(copy.issueTitle, body);
     return previous ? 'updated' : 'created';
   }
   const shown = body ?? previous?.body ?? '';
-  // Outages and daily limits stay quiet without an open issue.
+  // Daily limits stay quiet without an open issue; failure and capacity posts are handled above.
   if (!shown.includes(copy.findingsHeading)) {
-    if (previous?.state !== 'open') return 'quiet';
+    if (isQuietIssue(previous, shown)) return 'quiet';
     if (clean) { await github.updateIssue(previous.number, shown + CLOSED_CLEAN, 'closed'); return 'closed'; }
     if (body === null) return 'unchanged';
     await github.updateIssue(previous.number, body); return 'updated';

@@ -44,6 +44,13 @@ runs:
       with:
         ref: ${{ steps.gate.outputs.ref }}
         persist-credentials: false
+    - if: inputs.mode != 'gate' && steps.gate.outputs.kind == 'daily' && env.CF_ACTION_RESULTS_CACHE != 'false'
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/counterfact-results
+        key: counterfact-results-v1-${{ runner.os }}-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: counterfact-results-v1-${{ runner.os }}-${{ github.repository_id }}-
     - if: inputs.mode != 'gate'
       shell: bash
       env:
@@ -52,3 +59,14 @@ runs:
         CF_ACTION_FAIL_ON_NEW: ${{ inputs.fail-on-new }}
         CF_ACTION_GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/src/main.mjs"
+    - if: always() && inputs.mode != 'gate' && steps.gate.outputs.kind == 'daily' && env.CF_ACTION_RESULTS_CACHE != 'false'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/counterfact-results
+        key: counterfact-results-v1-${{ runner.os }}-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+    - if: always() && inputs.mode != 'gate' && env.CF_ACTION_RUNNING_COMMENT != 'false'
+      shell: bash
+      env:
+        CF_ACTION_GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/src/finish.mjs"
