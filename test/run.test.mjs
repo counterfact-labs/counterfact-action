@@ -27,6 +27,423 @@ async function setRefusal(s, overrides = {}) {
 const issueWrites = gh => gh.calls.filter(c => ['createIssue', 'updateIssue'].includes(c.method));
 const commentWrites = gh => gh.calls.filter(c => ['createIssueComment', 'updateIssueComment'].includes(c.method));
 
+for (const picking of [undefined, '0']) test(`configuration-only PR with unavailable base checks configured agents, file picking ${picking ?? 'default'}`, async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['counterfact.yml'] } });
+  if (picking) s.deps.env.CF_CI_FILE_PICKING = picking;
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 2);
+  assert.match(s.gh.comments[0].body, /### A[\s\S]*### B/);
+  assert.doesNotMatch(s.gh.comments[0].body, /does not change/);
+});
+
+test('configuration-only PR validates a newly configured missing path before sign-in', async () => {
+  const config = JSON.stringify({ version: 1, agents: [{ name: 'New agent', files: [{ path: 'missing-agent.md', role: 'prompt' }] }] });
+  const s = await setup({ config, github: { pullFiles: ['counterfact.yml'] } });
+  s.deps.fetch = async () => { assert.fail('invalid paths must fail before sign-in'); };
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.calls.length, 0);
+  assert.match(s.gh.comments[0].body, /Agent "New agent" lists missing-agent\.md, but that file does not exist/);
+});
+
+test('a changed default-branch agent entry makes its recorded comparison stale', async () => {
+  const s = await setup({ github: { compare: { files: ['counterfact.yml'], complete: true } } });
+  s.gh.getFileContent = async (_path, ref) => JSON.stringify({ version: 1, agents: [{ name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role: ref === 'head-main' ? 'prompt' : 'other' }] }] });
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.comments[0].body, /changed after that commit/);
+});
+
+for (const picking of [undefined, '0']) test(`adding C checks only C, file picking ${picking ?? 'default'}`, async () => {
+  const entries = ['A', 'B', 'C'].map(name => ({ name, files: [{ path: name === 'A' ? 'skills/counterfact/SKILL.md' : 'b.md', role: 'prompt' }] }));
+  const s = await setup({ config: JSON.stringify({ version: 1, agents: entries }), github: { pullFiles: ['counterfact.yml'], pull: { baseSha: 'pr-base' }, compare: { files: [], complete: true, mergeBaseSha: 'pr-base' } } });
+  if (picking) s.deps.env.CF_CI_FILE_PICKING = picking;
+  s.gh.getFileContent = async (path, ref) => {
+    assert.equal(path, 'counterfact.yml'); assert.equal(ref, 'pr-base');
+    return JSON.stringify({ version: 1, agents: entries.slice(0, 2) });
+  };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+  assert.match(s.gh.comments[0].body, /### C/);
+  assert.doesNotMatch(s.gh.comments[0].body, /### A|### B/);
+});
+
+test('a formatting-only config edit starts no analysis or sign-in', async () => {
+  const s = await setup({ github: { pullFiles: ['counterfact.yml'], pull: { baseSha: 'pr-base' }, compare: { files: [], complete: true, mergeBaseSha: 'pr-base' } } });
+  const head = await readFile(join(s.workspace, 'counterfact.yml'), 'utf8');
+  s.gh.getFileContent = async () => head + '\n# No configuration changes.\n';
+  s.deps.fetch = async () => { assert.fail('unchanged agents must not sign in'); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 0);
+  assert.match(s.gh.comments[0].body, /does not change/);
+});
+
+for (const concurrent of [false, true]) test(`PR config selection uses the merge base when main diverges, same config change on main: ${concurrent}`, async () => {
+  const agent = role => ({ name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role }] });
+  const b = { name: 'B', files: [{ path: 'b.md', role: 'prompt' }] };
+  const base = { version: 1, agents: [agent('prompt')] };
+  const head = { version: 1, agents: concurrent ? [agent('other')] : [agent('prompt'), b] };
+  const main = { version: 1, agents: [agent('other')] };
+  const s = await setup({ config: JSON.stringify(head), github: { pullFiles: ['counterfact.yml'], pull: { baseSha: 'main-tip' } } });
+  s.gh.compareFiles = async (before, after) => {
+    if (before === 'main-tip') { assert.equal(after, 'abc123456789'); return { files: ['counterfact.yml'], complete: true, mergeBaseSha: 'merge-base' }; }
+    return { files: [], complete: true };
+  };
+  s.gh.getFileContent = async (_path, ref) => JSON.stringify(ref === 'merge-base' ? base : main);
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+  assert.match(s.gh.comments[0].body, concurrent ? /### A/ : /### B/);
+  if (!concurrent) assert.doesNotMatch(s.gh.comments[0].body, /### A/);
+});
+
+test('config changes still check an agent with a newly listed missing path before sign-in', async () => {
+  const s = await setup({ config: JSON.stringify({ version: 1, agents: [
+    { name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role: 'prompt' }] },
+    { name: 'B', files: [{ path: 'missing.md', role: 'prompt' }] },
+  ] }), github: { pullFiles: ['counterfact.yml'], pull: { baseSha: 'pr-base' }, compare: { files: [], complete: true, mergeBaseSha: 'pr-base' } } });
+  s.gh.getFileContent = async () => JSON.stringify({ version: 1, agents: [
+    { name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role: 'prompt' }] },
+    { name: 'B', files: [{ path: 'b.md', role: 'prompt' }] },
+  ] });
+  s.deps.fetch = async () => { assert.fail('invalid paths must fail before sign-in'); };
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.calls.length, 0);
+  assert.match(s.gh.comments[0].body, /Agent "B" lists missing.md/);
+});
+
+for (const invalid of [false, true]) test(`unreadable base config checks all agents safely, invalid YAML: ${invalid}`, async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['counterfact.yml'], pull: { baseSha: 'pr-base' }, compare: { files: [], complete: true, mergeBaseSha: 'pr-base' } } });
+  s.gh.getFileContent = async () => { if (invalid) return ': ['; throw new GitHubError(404, 'Missing base config'); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 2);
+  assert.match(s.gh.comments[0].body, /### A[\s\S]*### B/);
+});
+
+test('config selection off switch skips config-only edits and preserves named-file checks', async () => {
+  const s = await setup({ github: { pullFiles: ['counterfact.yml'] } });
+  s.deps.env.CF_ACTION_CONFIG_CHANGES = 'false';
+  s.gh.getFileContent = async () => { assert.fail('disabled selection must not read old configs'); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 0);
+  s.gh.listPullFiles = async () => ['counterfact.yml', 'skills/counterfact/SKILL.md'];
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+});
+
+test('another default-branch agent config change does not make A stale on repeated checks', async () => {
+  const s = await setup({ github: { compare: { files: ['counterfact.yml'], complete: true } } });
+  s.gh.getFileContent = async (path, ref) => {
+    assert.equal(path, 'counterfact.yml');
+    return JSON.stringify({ version: 1, agents: [
+      { name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role: 'prompt' }] },
+      { name: 'B', files: [{ path: ref === 'head-main' ? 'new-b.md' : 'b.md', role: 'prompt' }] },
+    ] });
+  };
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await run(s.deps), 0);
+    assert.doesNotMatch(s.gh.comments[0].body, /changed after that commit|could not verify/);
+  }
+});
+
+test('freshness compares default-branch entries rather than the PR configuration', async () => {
+  const s = await setup({ github: { compare: { files: ['counterfact.yml'], complete: true } } });
+  s.gh.getFileContent = async () => JSON.stringify({ version: 1, agents: [{ name: 'A', files: [{ path: 'different-on-main.md', role: 'other' }] }] });
+  assert.equal(await run(s.deps), 0);
+  assert.doesNotMatch(s.gh.comments[0].body, /changed after that commit/);
+});
+
+test('unavailable default-branch config comparison reports uncertainty and retains findings', async () => {
+  const s = await setup({ failOnNew: 'true', github: { compare: { files: ['counterfact.yml'], complete: true } } });
+  s.gh.getFileContent = async () => { throw new GitHubError(500, 'Unavailable config'); };
+  assert.equal(await run(s.deps), 1);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+  assert.match(s.gh.comments[0].body, /freshness could not be verified/);
+  assert.doesNotMatch(s.gh.comments[0].body, /changed after that commit/);
+});
+
+test('config selection off switch also restores file-only freshness checks', async () => {
+  const s = await setup({ github: { compare: { files: ['counterfact.yml'], complete: true } } });
+  s.deps.env.CF_ACTION_CONFIG_CHANGES = 'false';
+  s.gh.getFileContent = async () => { assert.fail('disabled selection must not compare configuration'); };
+  assert.equal(await run(s.deps), 0);
+  assert.doesNotMatch(s.gh.comments[0].body, /changed after that commit|could not be verified/);
+});
+
+test('ordinary PR selection does not validate or run an untouched neighbour', async () => {
+  const config = JSON.stringify({ version: 1, agents: [
+    { name: 'A', files: [{ path: 'skills/counterfact/SKILL.md', role: 'prompt' }] },
+    { name: 'B', files: [{ path: 'missing-agent.md', role: 'prompt' }] },
+  ] });
+  const s = await setup({ config });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+  assert.match(s.gh.comments[0].body, /### A/);
+  assert.doesNotMatch(s.gh.comments[0].body, /### B|missing-agent/);
+});
+
+test('daily selection checks every agent without consulting PR changes', async () => {
+  const s = await setup({ mode: 'daily', agents: 2, fixtures: ['daily-recorded'], github: { pullFiles: [] } });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 2);
+  assert.equal(parseSections(s.gh.issues[0].body).size, 2);
+  assert.ok(!s.gh.calls.some(call => call.method === 'listPullFiles'));
+});
+
+function prSection(body, name) {
+  return body.split(`\n\n### ${name}\n\n`)[1]?.split('\n\n### ')[0];
+}
+async function nextFixtures(s, fixtures) {
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(fixtures)).env.CF_FAKE_CLI_FIXTURES;
+  await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
+}
+
+const partialFailures = [
+  ['service-unavailable', 0, /CLI reported a service error/],
+  ['input-empty-token', 1, /CLI reported an error/],
+  ['done-without-ci', 0, /Action could not read the result/],
+  ['out-of-runs', 0, /This check didn't run:/],
+  ['run-capacity', 0, /Counterfact is still at capacity/],
+];
+for (const [failedFixture, exit, status] of partialFailures) test(`partial rerun retains B's New and Fixed findings after ${failedFixture}`, async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  const previousB = prSection(s.gh.comments[0].body, 'B');
+  s.deps.target.headSha = 'def567890123';
+  await nextFixtures(s, ['pr-no-new', failedFixture]);
+  assert.equal(await run(s.deps), exit);
+  assert.equal(s.gh.comments.length, 1);
+  const body = s.gh.comments[0].body, b = prSection(body, 'B');
+  assert.match(prSection(body, 'A'), /No new problems found/);
+  assert.doesNotMatch(prSection(body, 'A'), /Approval is missing|last check that ran/);
+  assert.match(failedFixture === 'run-capacity' ? body : b, status);
+  assert.match(b, /The findings below are from the last check that ran\./);
+  assert.match(b, /Counterfact checked commit `abc1234`\./);
+  assert.ok(b.endsWith(previousB), 'the prior New and Fixed lists, locations, and explanations survive intact');
+  assert.match(body, /Counterfact checked commit `def5678`\./);
+  assert.doesNotMatch(body, /this pull request was not checked/);
+});
+
+test('a partial timeout retains the earlier findings and names the failed agent', async t => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['pr-no-new']);
+  const timeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timeout(fn, s.calls.length === 4 && [900000, 10000].includes(ms) ? 1 : ms, ...args));
+  s.deps.cli.spawn = (...args) => {
+    if (s.calls.length === 3) args[2].env.CF_FAKE_CLI_HANG = '1';
+    s.calls.push(args); return spawn(...args);
+  };
+  assert.equal(await run(s.deps), 0);
+  const b = prSection(s.gh.comments[0].body, 'B');
+  assert.match(b, /The check for B stopped because the analysis exceeded its 15-minute time limit/);
+  assert.match(b, /Approval is missing/);
+  assert.match(b, /Two rules conflict/);
+});
+
+test('repeated partial failures keep the original commit and replace the previous status', async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  s.deps.target.headSha = 'def567890123';
+  await nextFixtures(s, ['pr-no-new', 'service-unavailable']);
+  assert.equal(await run(s.deps), 0);
+  s.deps.target.headSha = 'fed987654321';
+  await nextFixtures(s, ['pr-no-new', 'input-empty-token']);
+  assert.equal(await run(s.deps), 1);
+  const b = prSection(s.gh.comments[0].body, 'B');
+  assert.match(b, /CLI reported an error/);
+  assert.doesNotMatch(b, /CLI reported a service error|def5678/);
+  assert.match(b, /Counterfact checked commit `abc1234`/);
+  assert.equal(b.split('The findings below are from the last check that ran.').length - 1, 1);
+  assert.equal(b.split('Approval is missing').length - 1, 1);
+  await nextFixtures(s, ['pr-no-new']);
+  assert.equal(await run(s.deps), 0);
+  assert.doesNotMatch(s.gh.comments[0].body, /last check that ran|abc1234|CLI reported an error|Approval is missing/);
+});
+
+const cleanA = "No new problems found in the agent's files.\n\n**Fixed by this pull request**\n\n**Low** · Two rules conflict\\\n`skills/counterfact/SKILL.md`, line 31\n\n<details><summary>Why</summary>\n\nLine 31 says always ask, and line 40 says never ask.\n\n</details>";
+test('partial failures with failure posts disabled restore the previous full comment body', async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  s.deps.env.CF_ACTION_FAILURE_POSTS = 'false';
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['pr-no-new', 'service-unavailable']);
+  assert.equal(await run(s.deps), 0);
+  const body = s.gh.comments[0].body;
+  assert.equal(body, '<!-- counterfact-action -->\n\n## Counterfact\n\nCounterfact checked commit `abc1234`.\n\n### A\n\n' +
+    cleanA + '\n\n### B\n\nCounterfact was unavailable; this pull request was not checked. ' + discussionsHelp);
+});
+
+for (const switches of [
+  { CF_ACTION_PARTIAL_RESULTS: 'false' },
+  { CF_ACTION_RUNOUT_ONCE: 'false', CF_ACTION_CAPACITY_WAIT: 'false' },
+]) test(`partial result off switches restore the full two-agent comment: ${JSON.stringify(switches)}`, async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  Object.assign(s.deps.env, switches);
+  assert.equal(await run(s.deps), 0);
+  s.deps.target.headSha = 'def567890123';
+  await nextFixtures(s, ['pr-no-new', 'service-unavailable']);
+  assert.equal(await run(s.deps), 0);
+  const failure = switches.CF_ACTION_PARTIAL_RESULTS
+    ? 'The check for B could not finish because the CLI reported a service error.\n\nconsole\\_unavailable ' + discussionsHelp
+    : 'Counterfact was unavailable; this pull request was not checked. ' + discussionsHelp;
+  assert.equal(s.gh.comments[0].body, '<!-- counterfact-action -->\n\n## Counterfact\n\nCounterfact checked commit `def5678`.\n\n### A\n\n' +
+    cleanA + '\n\n### B\n\n' + failure);
+});
+
+for (const switches of [
+  { CF_ACTION_PARTIAL_RESULTS: 'false' },
+  { CF_ACTION_FAILURE_POSTS: 'false' },
+  { CF_ACTION_RUNOUT_ONCE: 'false', CF_ACTION_CAPACITY_WAIT: 'false' },
+]) test(`partial allowance off switches restore the full two-agent comment: ${JSON.stringify(switches)}`, async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  Object.assign(s.deps.env, switches);
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['pr-no-new', 'out-of-runs']);
+  assert.equal(await run(s.deps), 0);
+  const legacy = switches.CF_ACTION_RUNOUT_ONCE === 'false';
+  const marker = legacy ? '' : '<!-- counterfact-action:refusal:cGVyaW9kOjIwMjctMDEtMDFUMDg6MDA6MDAuMDAwWg -->\n\n';
+  const refusal = legacy
+    ? 'This pull request was not checked: the account has used all its Counterfact runs for this period.'
+    : "This check didn't run: this account has used its 3 runs for this month.";
+  assert.equal(s.gh.comments[0].body, '<!-- counterfact-action -->\n\n' + marker + '## Counterfact\n\nCounterfact checked commit `abc1234`.\n\n### A\n\n' + cleanA +
+    '\n\n### B\n\n' + refusal + ' Runs are available again on January 1 at 12:00 AM Pacific. [Choose a plan](https://app.counterfactlabs.example/plan).');
+});
+
+test('failure posts disabled show the budget reason without calling it an outage', async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  s.deps.env.CF_ACTION_FAILURE_POSTS = 'false';
+  let time = s.deps.now();
+  s.deps.now = () => time;
+  s.deps.cli.spawn = (...args) => { time += 26 * 60_000; s.calls.push(args); return spawn(...args); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(prSection(s.gh.comments[0].body, 'B'), "Counterfact reached this check's 25-minute time limit, so B was not checked. " + discussionsHelp);
+});
+
+test('legacy retained findings without a commit never inherit a newer comment commit', async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  const previousB = prSection(s.gh.comments[0].body, 'B');
+  s.gh.comments[0].body = s.gh.comments[0].body.replace('`abc1234`', '`def5678`').replace('### B\n\n', '### B\n\nThe findings below are from the last check that ran.\n\n');
+  s.deps.target.headSha = 'fed987654321';
+  await nextFixtures(s, ['pr-no-new', 'done-without-ci']);
+  assert.equal(await run(s.deps), 0);
+  const b = prSection(s.gh.comments[0].body, 'B');
+  assert.ok(b.endsWith(previousB));
+  assert.match(b, /The findings below are from the last check that ran/);
+  assert.doesNotMatch(b, /Counterfact checked commit|def5678|fed9876/);
+});
+
+test('both off switches retain the legacy replacement behavior when every agent fails', async () => {
+  const s = await setup();
+  s.deps.env.CF_ACTION_RUNOUT_ONCE = 'false';
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['service-unavailable']);
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.comments[0].body, /Counterfact was unavailable; this pull request was not checked/);
+  assert.doesNotMatch(s.gh.comments[0].body, /Approval is missing|last check that ran/);
+});
+
+test('a completed neighbour replaces its old findings even when the first agent fails', async () => {
+  const s = await setup({ agents: 2, fixtures: ['pr-new-and-fixed', 'pr-no-new'], github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['done-without-ci', 'pr-new-and-fixed']);
+  assert.equal(await run(s.deps), 0);
+  assert.match(prSection(s.gh.comments[0].body, 'B'), /Approval is missing/);
+  assert.doesNotMatch(prSection(s.gh.comments[0].body, 'B'), /No new problems found|last check that ran/);
+});
+
+test('partial failure without previous results keeps the current failure without inventing earlier results', async () => {
+  const s = await setup({ agents: 2, fixtures: ['pr-no-new', 'done-without-ci'], github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  const b = prSection(s.gh.comments[0].body, 'B');
+  assert.match(b, /Action could not read the result/);
+  assert.doesNotMatch(b, /last check that ran|Approval is missing/);
+});
+
+test('preserved findings do not retain an obsolete fail-on-new failure', async () => {
+  const s = await setup({ agents: 2, failOnNew: 'true', github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 1);
+  await nextFixtures(s, ['pr-no-new', 'done-without-ci']);
+  assert.equal(await run(s.deps), 0);
+  const body = s.gh.comments[0].body;
+  assert.match(prSection(body, 'B'), /Approval is missing/);
+  assert.doesNotMatch(body, /fail-on-new is true/);
+});
+
+test('finding explanations that quote a fail-on-new message do not hide the next agent', async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  const output = await fixture('pr-new-and-fixed');
+  output.stdout.findings[0].explanation = 'Example output:\n\nThis pull request adds 2 new Counterfact findings, and fail-on-new is true.\n\nKeep this example in the finding.';
+  const file = join(s.deps.tempDir, 'quoted-footer.json'); await writeFile(file, JSON.stringify(output));
+  s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['pr-no-new', 'done-without-ci']);
+  assert.equal(await run(s.deps), 0);
+  assert.match(prSection(s.gh.comments[0].body, 'B'), /Approval is missing/);
+});
+
+test('mixed unsuccessful agents keep their own findings when refusal headings move to the end', async () => {
+  const config = JSON.stringify({ version: 1, agents: ['A', 'B', 'C', 'D'].map(name => ({ name, files: [{ path: 'b.md', role: 'prompt' }] })) });
+  const s = await setup({ config, github: { pullFiles: ['b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['pr-no-new', 'done-without-ci', 'input-empty-token', 'out-of-runs']);
+  assert.equal(await run(s.deps), 1);
+  const body = s.gh.comments[0].body;
+  for (const name of ['B', 'C', 'D']) {
+    assert.match(prSection(body, name), /Approval is missing/);
+    assert.match(prSection(body, name), /Two rules conflict/);
+    assert.equal(body.split(`### ${name}\n\n`).length - 1, 1);
+  }
+  assert.match(prSection(body, 'B'), /Action could not read the result/);
+  assert.match(prSection(body, 'C'), /CLI reported an error/);
+  assert.match(prSection(body, 'D'), /This check didn't run:/);
+  assert.equal(body.split('[Choose a plan]').length - 1, 1);
+});
+
+test('multiple refused agents each show their latest status before the retained findings', async () => {
+  const config = JSON.stringify({ version: 1, agents: ['A', 'B', 'C'].map(name => ({ name, files: [{ path: 'b.md', role: 'prompt' }] })) });
+  const s = await setup({ config, github: { pullFiles: ['b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  await nextFixtures(s, ['pr-no-new', 'out-of-runs']);
+  assert.equal(await run(s.deps), 0);
+  const body = s.gh.comments[0].body;
+  for (const name of ['B', 'C']) {
+    const section = prSection(body, name);
+    assert.match(section.split('The findings below')[0], /no runs were available|This check didn't run:/);
+    assert.match(section, /Approval is missing/);
+  }
+  assert.equal(body.split('[Choose a plan]').length - 1, 1);
+  assert.equal(body.split('This check didn\'t run:').length - 1, 1);
+});
+
+test('a completed empty result removes old findings during a partial failure', async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  assert.equal(await run(s.deps), 0);
+  const output = await fixture('pr-no-new');
+  Object.assign(output.stdout, { analyzedFiles: [], findings: [], fixedFindings: [], newFindingIds: [], fixedFindingIds: [] });
+  const file = join(s.deps.tempDir, 'empty-result.json'); await writeFile(file, JSON.stringify(output));
+  await nextFixtures(s, ['done-without-ci']);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = `${file},${s.deps.env.CF_FAKE_CLI_FIXTURES}`;
+  assert.equal(await run(s.deps), 0);
+  assert.match(prSection(s.gh.comments[0].body, 'A'), /This agent has no files to check/);
+  assert.doesNotMatch(prSection(s.gh.comments[0].body, 'A'), /Approval is missing|Two rules conflict|last check that ran/);
+});
+
+for (const enabled of [true, false]) test(`service-only retries honor the documented total bound, capacity waiting ${enabled}`, async () => {
+  const s = await setup({ fixtures: ['service-unavailable', 'pr-no-new'] });
+  if (!enabled) s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  const start = Date.parse('2026-12-18T20:00:00Z'); let time = start;
+  s.deps.now = () => time;
+  s.deps.sleep = async ms => { s.sleeps.push(ms); time += ms; };
+  s.deps.cli.spawn = (...args) => {
+    time += s.calls.length === 0 ? 240000 : 900000;
+    s.calls.push(args); return spawn(...args);
+  };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 2);
+  assert.deepEqual(s.sleeps, [15000]);
+  assert.equal(time - start, 1155000, 'four minutes, fifteen seconds of backoff, and a fifteen-minute attempt');
+  assert.ok(time - start <= 1200000, 'the documented twenty-minute bound for service-only attempts and waits');
+});
+
 test('first monthly refusal opens an issue even without findings', async () => {
   const s = await setup({ mode: 'daily' });
   await setRefusal(s);

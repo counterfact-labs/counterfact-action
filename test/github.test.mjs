@@ -5,8 +5,8 @@ import { serve, json } from './helpers/http.mjs';
 async function gh(t,handler) { return createGitHub({apiUrl:await serve(t,handler),repo:'owner/repo',token:'test-token',fetch}); }
 test('getPull detects forks, including a deleted fork, and sends API headers',async t=>{
  let head={full_name:'owner/repo'};
- const g=await gh(t,(req,res)=>{assert.equal(req.headers.authorization,'Bearer test-token'); assert.equal(req.headers['x-github-api-version'],'2022-11-28');assert.equal(req.headers['user-agent'],'counterfact-action');json(res,{number:7,state:'open',draft:true,head:{sha:'abc',repo:head},base:{repo:{full_name:'owner/repo'}}});});
- assert.deepEqual(await g.getPull(7),{number:7,open:true,draft:true,headSha:'abc',fork:false});
+ const g=await gh(t,(req,res)=>{assert.equal(req.headers.authorization,'Bearer test-token'); assert.equal(req.headers['x-github-api-version'],'2022-11-28');assert.equal(req.headers['user-agent'],'counterfact-action');json(res,{number:7,state:'open',draft:true,head:{sha:'abc',repo:head},base:{sha:'base123',repo:{full_name:'owner/repo'}}});});
+ assert.deepEqual(await g.getPull(7),{number:7,open:true,draft:true,headSha:'abc',baseSha:'base123',fork:false});
  head=null;assert.equal((await g.getPull(7)).fork,true);head={full_name:'other/repo'};assert.equal((await g.getPull(7)).fork,true);
 });
 test('listPullFiles follows pagination and includes previous names of renames',async t=>{
@@ -16,6 +16,10 @@ test('listPullFiles follows pagination and includes previous names of renames',a
 test('compareFiles marks 300 files and 404 as incomplete',async t=>{
  let mode=0; const g=await gh(t,(_req,res)=>json(res,mode===2?{message:'gone'}:{files:Array(mode===1?300:1).fill({filename:'a',previous_filename:'b'})},mode===2?404:200));
  assert.deepEqual(await g.compareFiles('old','new'),{files:['a','b'],complete:true});mode=1;assert.equal((await g.compareFiles('old','new')).complete,false);mode=2;assert.deepEqual(await g.compareFiles('old','new'),{files:[],complete:false});
+});
+test('compareFiles exposes the merge base used by the PR file diff', async t => {
+  const g = await gh(t, (_req, res) => json(res, { files: [{ filename: 'counterfact.yml' }], merge_base_commit: { sha: 'merge-base' } }));
+  assert.deepEqual(await g.compareFiles('base-tip', 'pr-head'), { files: ['counterfact.yml'], complete: true, mergeBaseSha: 'merge-base' });
 });
 test('permission prefers role_name and maps 404 to none',async t=>{
  let mode=0;const g=await gh(t,(_req,res)=>json(res,mode?{message:'gone'}:{role_name:'maintain',permission:'write'},mode?404:200));

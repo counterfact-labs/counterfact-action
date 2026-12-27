@@ -40,6 +40,8 @@ export async function run(deps) {
   const oncePerPeriod = env.CF_ACTION_RUNOUT_ONCE !== 'false';
   const capacityWaiting = env.CF_ACTION_CAPACITY_WAIT !== 'false';
   const failurePosts = env.CF_ACTION_FAILURE_POSTS !== 'false' && (oncePerPeriod || capacityWaiting);
+  const configChanges = env.CF_ACTION_CONFIG_CHANGES !== 'false';
+  const partialResults = env.CF_ACTION_PARTIAL_RESULTS !== 'false' && failurePosts;
   const deadline = now() + 25 * 60_000;
   const analysisDeadline = deadline - (capacityWaiting ? REPORTING_MARGIN_MS : 0);
   let capacityRequest, retryRequest, stoppedMessage;
@@ -128,7 +130,25 @@ export async function run(deps) {
     if (target.mode === 'pull_request' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && capacityAttempt(payload.inputs) > 0 && validCapacityRequest(payload.inputs?.['capacity-request'])) retryRequest = payload.inputs['capacity-request'];
     if (target.mode === 'pull_request' && !retryRequest && await stopRetry(copy.capacityRetrySuperseded, env.GITHUB_RUN_ID)) return 1;
     const { agents } = await loadConfig(env.GITHUB_WORKSPACE, readFile, env);
-    const selected = daily ? agents : changedAgents(agents, await github.listPullFiles(target.number));
+    let selected = agents;
+    if (!daily) {
+      const paths = await github.listPullFiles(target.number);
+      try {
+        let configs = {};
+        if (configChanges && paths.includes('counterfact.yml')) {
+          const baseSha = (await github.getPull(target.number)).baseSha;
+          if (!baseSha) throw new TypeError(copy.configMissing);
+          const { mergeBaseSha } = await github.compareFiles(baseSha, target.headSha);
+          if (!mergeBaseSha) throw new TypeError(copy.configMissing);
+          configs = { baseConfig: await github.getFileContent('counterfact.yml', mergeBaseSha), headConfig: await readFile(`${env.GITHUB_WORKSPACE}/counterfact.yml`, 'utf8') };
+        }
+        selected = changedAgents(agents, paths, { ...configs, configChanges });
+      } catch (error) {
+        annotate('log', failureDetail('configuration_comparison', error));
+        // If the base config is unavailable, validate and check every current entry.
+        selected = changedAgents(agents, paths, { configChanges });
+      }
+    }
     if (!daily && !selected.length) { annotate('notice', copy.noAgentFiles); return await comment(renderNotChangedComment(target.headSha.slice(0, 7))); }
     assertFilesExist(selected, env.GITHUB_WORKSPACE, exists);
     const proposals = [];
@@ -260,7 +280,11 @@ export async function run(deps) {
         if (commit !== mainHead) {
           const comparison = await github.compareFiles(commit, mainHead);
           const agent = selected.find(a => a.name === report.name);
-          if (!comparison.complete || changedAgents([agent], comparison.files).length) report.staleBaseline = { commit };
+          let configs = {};
+          if (comparison.complete && configChanges && comparison.files.includes('counterfact.yml')) {
+            configs = { baseConfig: await github.getFileContent('counterfact.yml', commit), headConfig: await github.getFileContent('counterfact.yml', mainHead) };
+          }
+          if (!comparison.complete || changedAgents([agent], comparison.files, { ...configs, configChanges }).length) report.staleBaseline = { commit };
         }
       } catch (error) {
         report.comparisonUnavailable = true;
@@ -277,7 +301,7 @@ export async function run(deps) {
     await summary(body);
     const commentFailed = await comment(body, oncePerPeriod && refused ? refusalMarker(refused, null, now()) : null, hasResults,
       hasResults ? null : uncheckedNotice(redactTree(reports), failurePosts),
-      reports.filter(report => report.outcome.capacityNotice).map(report => copy.agentHeading(toInertText(redact(report.name)))));
+      reports.filter(report => report.outcome.capacityNotice || (partialResults && hasResults && !['ok', 'empty'].includes(report.outcome.kind))).map(report => copy.agentHeading(toInertText(redact(report.name)))));
     if (failOnNew) annotate('error', copy.failOnNew(newCount));
     return inputFailed || commentFailed || failOnNew ? 1 : 0;
   } catch (error) {

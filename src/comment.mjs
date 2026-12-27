@@ -34,20 +34,32 @@ function earlierResults(body) {
 // Rendered agent headings are inert single lines. Keep only result-bearing sections of blocked agents.
 function agentSections(body = '') {
   const headings = [...body.matchAll(/^### [^\n]+$/gm)];
-  return new Map(headings.map((heading, index) => [heading[0], {
-    start: heading.index, end: headings[index + 1]?.index ?? body.length,
-    text: body.slice(heading.index, headings[index + 1]?.index ?? body.length).trimEnd(),
-  }]));
+  // This describes the whole current check, so it must never become an agent's saved result.
+  const footer = body.search(/\n\nThis pull request adds \d+ new Counterfact findings?, and fail-on-new is true\.(?:\n\n\d+ more explanations? (?:was|were) left out because this text reached GitHub's size limit\.)?$/);
+  return new Map(headings.map((heading, index) => {
+    const end = Math.min(headings[index + 1]?.index ?? body.length, footer < 0 ? body.length : footer);
+    return [heading[0], { start: heading.index, end, text: body.slice(heading.index, end).trimEnd() }];
+  }));
 }
 function keepBlockedResults(body, previousBody, preserveAgents) {
   const previous = agentSections(previousBody), current = agentSections(body);
-  for (const heading of [...preserveAgents].reverse()) {
+  for (const heading of [...preserveAgents].sort((a, b) => (current.get(b)?.start ?? -1) - (current.get(a)?.start ?? -1))) {
     const prior = previous.get(heading), slot = current.get(heading);
-    if (!slot || !prior || ![copy.newHeading, copy.findingsHeading, copy.noNew, copy.noFilesToCheck].some(text => prior.text.includes(text))) continue;
+    const resultAt = prior && [copy.newHeading, copy.findingsHeading, copy.noNew, copy.noFilesToCheck].map(text => prior.text.indexOf('\n\n' + text)).filter(index => index >= 0);
+    if (!slot || !resultAt?.length) continue;
     const prefix = `${heading}\n\n`;
-    const content = prior.text.slice(prefix.length).replace(`${copy.lastCheckNote.trim()}\n\n`, '');
+    const note = `${copy.lastCheckNote.trim()}\n\n`;
+    const noteAt = prior.text.indexOf(note);
+    const retained = noteAt >= 0 && noteAt < Math.min(...resultAt);
+    let content = prior.text.slice(retained ? noteAt + note.length : prefix.length);
+    // A retained section already carries its original commit. Otherwise use the old report's commit.
+    if (!content.startsWith(CHECKED) && !retained) {
+      const commit = previousBody?.split('\n').find(line => line.startsWith(CHECKED));
+      if (commit) content = commit + '\n\n' + content;
+    }
     const suffix = body.slice(slot.end);
-    body = body.slice(0, slot.start) + prefix + copy.lastCheckNote.trim() + '\n\n' + content + (suffix ? '\n\n' : '') + suffix;
+    const status = slot.text === heading && body.includes('\n\n' + copy.requestedNotChecked) ? slot.text + '\n\n' + copy.agentAllowance : slot.text;
+    body = body.slice(0, slot.start) + status + '\n\n' + note + content + (suffix ? '\n\n' : '') + suffix;
   }
   return body;
 }
