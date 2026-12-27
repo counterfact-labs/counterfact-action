@@ -85,3 +85,24 @@ test('a capacity reset beyond the budget stops retries after a generic outage', 
   assert.equal(calls, 2);
   assert.deepEqual(c.slept, [15000]);
 });
+
+for (const enabled of [true, false]) test(`generic retry at the five-minute boundary can finish at twenty minutes, capacity waiting ${enabled}`, async () => {
+  const c = clock(); let calls = 0;
+  const result = await withRetry(async () => {
+    c.advance(++calls === 1 ? 285000 : 900000);
+    return { ...busy, capacity: false };
+  }, { ...c, enabled, deadline: 1500000 });
+  assert.equal(result.kind, 'service');
+  assert.equal(calls, 2);
+  assert.deepEqual(c.slept, [15000]);
+  assert.equal(c.now(), 1200000);
+});
+
+for (const enabled of [true, false]) test(`generic retries cannot start past five minutes, capacity waiting ${enabled}`, async () => {
+  const c = clock(); let calls = 0;
+  await withRetry(async () => {
+    calls++; c.advance(285001); return { ...busy, capacity: false };
+  }, { ...c, enabled, deadline: 1500000 });
+  assert.equal(calls, 1);
+  assert.deepEqual(c.slept, []);
+});

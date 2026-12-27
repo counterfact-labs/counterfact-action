@@ -62,14 +62,15 @@ export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, f
     dispatchWorkflow: (workflow, ref, inputs) => write(`/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, 'POST', { ref, inputs }),
     async getPull(number) {
       const p = await get(`/pulls/${number}`);
-      return { number: p.number, open: p.state === 'open', draft: p.draft, headSha: p.head.sha, fork: !p.head.repo || p.head.repo.full_name !== p.base.repo.full_name };
+      return { number: p.number, open: p.state === 'open', draft: p.draft, headSha: p.head.sha, baseSha: p.base.sha, fork: !p.head.repo || p.head.repo.full_name !== p.base.repo.full_name };
     },
     async listPullFiles(number) { return paths(await pages(`${base}/pulls/${number}/files?per_page=100`)); },
     async branchHeadSha(branch) { return (await get(`/commits/${encodeURIComponent(branch)}`)).sha; },
     async compareFiles(before, after) {
       try {
         const data = await get(`/compare/${encodeURIComponent(before)}...${encodeURIComponent(after)}`);
-        return { files: paths(data.files ?? []), complete: Array.isArray(data.files) && data.files.length < 300 };
+        return { files: paths(data.files ?? []), complete: Array.isArray(data.files) && data.files.length < 300,
+          ...(typeof data.merge_base_commit?.sha === 'string' ? { mergeBaseSha: data.merge_base_commit.sha } : {}) };
       } catch (error) { if (error.status === 404) return { files: [], complete: false }; throw error; }
     },
     async permission(login) {

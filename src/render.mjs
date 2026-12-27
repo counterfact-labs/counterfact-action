@@ -157,6 +157,12 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
   if (phrase) return prefix + inert.slice(0, phrase.index) + `[${phrase[0]}](${link})` + inert.slice(phrase.index + phrase[0].length);
   return prefix + inert + (message ? copy.planLink : (l => copy.planLink(l).trimStart()))(link);
 }
+function legacyFailure(name, outcome, comment = false) {
+  const message = outcome.kind === 'input' ? copy.cliInputError(name, outcome.message)
+    : outcome.unreadableField ? (comment ? copy.resultUnreadableComment : copy.resultUnreadable(name, outcome.unreadableField))
+      : outcome.budgetExhausted ? outcome.message : comment ? copy.unavailable : copy.unavailableWarning(name, outcome.message);
+  return failureMessage(message, toInertText);
+}
 export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, failurePosts = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'empty'), limit = MAX_BODY_CHARS }) {
   /** @type {string[]} */
   const parts = [MARKER, copy.title];
@@ -170,9 +176,9 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     if (oncePerPeriod && outcome.kind === 'out_of_runs') continue;
     parts.push(copy.agentHeading(toInertText(agent.name)));
     // Say why an agent was not checked, so a rejected token cannot leave the reply empty.
-    if (outcome.kind === 'input') parts.push(failurePosts ? renderFailure(agent.name, outcome) : failureMessage(copy.cliInputError(agent.name, outcome.message), toInertText));
+    if (outcome.kind === 'input') parts.push(failurePosts ? renderFailure(agent.name, outcome) : legacyFailure(agent.name, outcome, true));
     if (outcome.kind === 'empty') parts.push(copy.noFilesToCheck);
-    if (outcome.kind === 'service' && !outcome.capacityNotice) parts.push(failurePosts ? renderFailure(agent.name, outcome, copy.resultUnreadableComment) : outcome.unreadableField ? copy.resultUnreadableComment : copy.unavailable);
+    if (outcome.kind === 'service' && !outcome.capacityNotice) parts.push(failurePosts ? renderFailure(agent.name, outcome, copy.resultUnreadableComment) : legacyFailure(agent.name, outcome, true));
     if (!oncePerPeriod && outcome.kind === 'out_of_runs') {
       const planUrl = linked.has(outcome.planUrl) ? null : outcome.planUrl;
       if (planUrl) linked.add(planUrl);
@@ -202,7 +208,7 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
 export function uncheckedNotice(agents, failurePosts = true) {
   const lines = [];
   for (const { name, outcome } of agents) {
-    if (['service', 'input'].includes(outcome.kind) && !outcome.capacityNotice) lines.push(failurePosts ? renderFailure(name, outcome) : failureMessage(outcome.kind === 'input' ? copy.cliInputError(name, outcome.message) : outcome.unreadableField ? copy.resultUnreadable(name, outcome.unreadableField) : outcome.budgetExhausted ? outcome.message : copy.unavailableWarning(name, outcome.message), toInertText));
+    if (['service', 'input'].includes(outcome.kind) && !outcome.capacityNotice) lines.push(failurePosts ? renderFailure(name, outcome) : legacyFailure(name, outcome));
   }
   const capacity = agents.find(agent => agent.outcome.capacityNotice)?.outcome.capacityNotice;
   const parts = [...(capacity ? [capacity] : []), ...lines];

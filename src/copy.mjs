@@ -19,6 +19,7 @@ export const copy = Object.freeze({
   // Proposed. Arya approval pending.
   actionStopped: 'This check stopped because the Action encountered an error.',
   configStopped: 'This check did not run because counterfact.yml needs a correction.',
+  agentAllowance: 'This agent was not checked because no runs were available. Read the allowance notice in this comment, then request another check when runs are available.',
   failureCause: (name, cause) => ({
     input: `The check for ${name} did not run because the CLI reported an error.`,
     service: `The check for ${name} could not finish because the CLI reported a service error.`,
