@@ -1,4 +1,5 @@
 import { httpsUrl } from './cli.mjs';
+import { retryAfterSeconds } from './retry.mjs';
 // The service accepts GitHub identity tokens minted for this audience only.
 export const OIDC_AUDIENCE = 'https://counterfactlabs.com';
 export const DEFAULT_SERVICE_URL = 'https://app.counterfactlabs.com';
@@ -6,27 +7,31 @@ export class OidcPermissionError extends Error {}
 export class OidcServiceError extends Error { name = 'OidcServiceError'; }
 
 const JSON_HEADERS = Object.freeze({ 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'counterfact-action' });
+const requestTimeout = (timeoutMs, deadline, now) => Math.max(1, Math.min(timeoutMs, Math.floor(deadline - now())));
+function retryMetadata(response, data) {
+  return { status: response.status, retryable: [429, 503].includes(response.status), retryAfterSeconds: retryAfterSeconds(response.headers.get('Retry-After')) ?? (typeof data.retryAfterSeconds === 'number' ? data.retryAfterSeconds : undefined) };
+}
 function consoleUrl(env, path) {
   const base = httpsUrl(env.CF_CONSOLE_URL || DEFAULT_SERVICE_URL) ?? DEFAULT_SERVICE_URL;
   return new URL(path, base).href;
 }
 
 /** GitHub exposes the request URL and token only when the workflow grants id-token: write. */
-export async function requestIdToken(env, { fetch: request = globalThis.fetch, timeoutMs = 15_000 } = {}) {
+export async function requestIdToken(env, { fetch: request = globalThis.fetch, timeoutMs = 15_000, deadline = Infinity, now = Date.now } = {}) {
   const url = env.ACTIONS_ID_TOKEN_REQUEST_URL, bearer = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   if (!url || !bearer) throw new OidcPermissionError('id-token permission missing');
   const target = new URL(url);
   target.searchParams.set('audience', OIDC_AUDIENCE);
-  const response = await request(target.href, { headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json', 'User-Agent': 'counterfact-action' }, signal: AbortSignal.timeout(timeoutMs) });
+  const response = await request(target.href, { headers: { Authorization: `Bearer ${bearer}`, Accept: 'application/json', 'User-Agent': 'counterfact-action' }, signal: AbortSignal.timeout(requestTimeout(timeoutMs, deadline, now)) });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || typeof data.value !== 'string' || !data.value) throw Object.assign(new OidcServiceError(`GitHub did not issue an identity token (HTTP ${response.status}).`), { status: response.status });
+  if (!response.ok || typeof data.value !== 'string' || !data.value) throw Object.assign(new OidcServiceError(`GitHub did not issue an identity token (HTTP ${response.status}).`), retryMetadata(response, data));
   return data.value;
 }
 
 /** Trades the identity token for a one-job Counterfact credential, or the link that connects this repository. */
-export async function exchangeIdToken(idToken, env, { fetch: request = globalThis.fetch, timeoutMs = 30_000 } = {}) {
+export async function exchangeIdToken(idToken, env, { fetch: request = globalThis.fetch, timeoutMs = 30_000, deadline = Infinity, now = Date.now } = {}) {
   const response = await request(consoleUrl(env, '/api/cli/ci-oidc'), {
-    method: 'POST', signal: AbortSignal.timeout(timeoutMs),
+    method: 'POST', signal: AbortSignal.timeout(requestTimeout(timeoutMs, deadline, now)),
     headers: JSON_HEADERS,
     body: JSON.stringify({ token: idToken }),
   });
@@ -36,7 +41,7 @@ export async function exchangeIdToken(idToken, env, { fetch: request = globalThi
     const connectUrl = httpsUrl(data.connectUrl);
     if (connectUrl) return { status: 'not_connected', connectUrl };
   }
-  throw Object.assign(new OidcServiceError(typeof data.error === 'string' ? data.error : `Counterfact sign-in failed (HTTP ${response.status}).`), { status: response.status });
+  throw Object.assign(new OidcServiceError(typeof data.error === 'string' ? data.error : `Counterfact sign-in failed (HTTP ${response.status}).`), retryMetadata(response, data));
 }
 
 /** Reports setup without exchanging credentials, starting a check, or emitting diagnostics. */

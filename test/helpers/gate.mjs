@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { gate } from '../../src/gate.mjs';
 import { createFakeGitHub } from './fake-github.mjs';
 
-export async function runGate(t, { fixture = 'comment-request', github = createFakeGitHub(), mode = 'gate', body, payload: eventPayload, eventName, env = {}, fetch } = {}) {
+export async function runGate(t, { fixture = 'comment-request', github = createFakeGitHub(), mode = 'gate', body, payload: eventPayload, eventName, env = {}, fetch, now, sleep } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'cf-gate-mode-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const payload = eventPayload ?? JSON.parse(await readFile(new URL(`../fixtures/events/${fixture}.json`, import.meta.url), 'utf8'));
@@ -19,7 +19,7 @@ export async function runGate(t, { fixture = 'comment-request', github = createF
       GITHUB_EVENT_PATH: eventPath, GITHUB_SHA: 'default-sha', GITHUB_OUTPUT: join(dir, 'output'),
       ...env,
     },
-    github, fetch, annotate: (...args) => messages.push(args),
+    github, fetch, now, sleep, annotate: (...args) => messages.push(args),
   });
   const output = Object.fromEntries((await readFile(join(dir, 'output'), 'utf8')).trimEnd().split('\n').map(line => {
     const separator = line.indexOf('=');

@@ -17,17 +17,22 @@ export function createGitHub({ apiUrl = 'https://api.github.com', token, repo, f
     if (!response.ok) throw new GitHubError(response.status, data.message || response.statusText);
     return { data, next: response.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1] };
   }
-  async function pages(url, max = 30) {
+  async function pages(url, max = 30, select = data => data) {
     const result = [];
     for (let page = 0; url && page < max; page++) {
-      const { data, next } = await api(url); result.push(...data); url = next;
+      const { data, next } = await api(url); result.push(...select(data)); url = next;
     }
     if (url) throw new GitHubError(0, copy.githubPagesIncomplete);
     return result;
   }
   const get = async url => (await api(`${base}${url}`)).data;
   const write = async (url, method, body) => (await api(`${base}${url}`, method, body)).data;
+  const workflowRun = run => ({ id: run.id, number: run.run_number, attempt: run.run_attempt, title: run.display_title, event: run.event, createdAt: run.created_at });
   return {
+    async getWorkflowRun(id) { return workflowRun(await get(`/actions/runs/${encodeURIComponent(id)}`)); },
+    async listWorkflowRuns(workflow, since) { return (await pages(`${base}/actions/workflows/${encodeURIComponent(workflow)}/runs?per_page=100&created=${encodeURIComponent('>=' + since)}`, 30, data => data.workflow_runs)).map(workflowRun); },
+    async listWorkflowRunJobs(id) { return await pages(`${base}/actions/runs/${encodeURIComponent(id)}/jobs?per_page=100&filter=all`, 30, data => data.jobs); },
+    dispatchWorkflow: (workflow, ref, inputs) => write(`/actions/workflows/${encodeURIComponent(workflow)}/dispatches`, 'POST', { ref, inputs }),
     async getPull(number) {
       const p = await get(`/pulls/${number}`);
       return { number: p.number, open: p.state === 'open', draft: p.draft, headSha: p.head.sha, fork: !p.head.repo || p.head.repo.full_name !== p.base.repo.full_name };

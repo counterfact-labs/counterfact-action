@@ -1,12 +1,18 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { writeFile,readFile,mkdir,symlink } from 'node:fs/promises';import { spawn } from 'node:child_process';import { join } from 'node:path';
 import { run } from '../src/run.mjs';import { createFakeGitHub } from './helpers/fake-github.mjs';import { fakeOptions,fixture } from './helpers/cli.mjs';import { renderIssue,parseSections } from '../src/issue.mjs';import { daily } from './helpers/outcomes.mjs';import { GitHubError } from '../src/github.mjs';
+import { waitingComment } from './helpers/capacity.mjs';
 const discussionsHelp = 'Questions? Ask in GitHub Discussions: https://github.com/counterfact-labs/counterfact-action/discussions';
 async function setup({fixtures=['pr-new-and-fixed'],agents=1,mode='pull_request',github={},config,token='cf_secret_action',failOnNew='false'}={}){
  const o=await fakeOptions(fixtures);const workspace=join(o.cwd,'workspace');await mkdir(join(workspace,'skills/counterfact'),{recursive:true});await writeFile(join(workspace,'skills/counterfact/SKILL.md'),'prompt');await writeFile(join(workspace,'b.md'),'second prompt');
  await writeFile(join(workspace,'counterfact.yml'),config??JSON.stringify({version:1,agents:[{name:'A',files:[{path:'skills/counterfact/SKILL.md',role:'prompt'}]},...(agents>1?[{name:'B',files:[{path:'b.md',role:'prompt'}]}]:[])]}));
  const eventPath=join(o.cwd,'event.json');await writeFile(eventPath,JSON.stringify({repository:{default_branch:'main'}}));const annotations=[],logs=[];let time=Date.parse('2026-12-18T20:00:00Z');const sleeps=[];const calls=[];
- const deps={env:{...o.env,CF_ACTION_TOKEN:token,CF_ACTION_FAIL_ON_NEW:failOnNew,GITHUB_WORKSPACE:workspace,GITHUB_EVENT_PATH:eventPath},target:mode==='daily'?{mode,branch:'main',sha:'abc123456789'}:{mode,number:7,headSha:'abc123456789',skip:null},github:createFakeGitHub(github),cli:{command:o.command,spawn:(...args)=>{calls.push(args);return spawn(...args);}},tempDir:o.cwd,now:()=>time,sleep:async n=>{time+=n;sleeps.push(n);},annotate:(kind,message)=>kind==='log'?logs.push(message):annotations.push({kind,message})};
+ const deps={env:{...o.env,CF_ACTION_TOKEN:token,CF_ACTION_FAIL_ON_NEW:failOnNew,GITHUB_WORKSPACE:workspace,GITHUB_EVENT_PATH:eventPath},target:mode==='daily'?{mode,branch:'main',sha:'abc123456789'}:{mode,number:7,headSha:'abc123456789',skip:null},github:createFakeGitHub(github),cli:{command:o.command,spawn:(...args)=>{calls.push(args);return spawn(...args);}},tempDir:o.cwd,random:()=>0.5,now:()=>time,sleep:async n=>{time+=n;sleeps.push(n);},annotate:(kind,message)=>kind==='log'?logs.push(message):annotations.push({kind,message})};
  return {deps,annotations,logs,calls,sleeps,gh:deps.github,workspace};
+}
+function setClock(s, iso) {
+ let time = Date.parse(iso);
+ s.deps.now = () => time;
+ s.deps.sleep = async n => { time += n; s.sleeps.push(n); };
 }
 const oldIssue=async()=>({number:3,title:'Counterfact: agent check',userType:'Bot',body:renderIssue({previousBody:null,branch:'main',date:'December 17, 2026',agents:[await daily('A'),await daily('B')]})});
 
@@ -40,7 +46,7 @@ test('second night of the same period writes nothing and preserves findings', as
   const shown = s.gh.issues[0].body;
   assert.equal(parseSections(shown).get('A'), parseSections(old.body).get('A'));
   assert.match(shown, /findings below are from the last check/);
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   await setRefusal(s, { message: 'this account has used its 20 runs for this billing period.', resetsAt: '2027-01-01T08:00:00.000Z' });
   assert.equal(await run(s.deps), 0);
   assert.equal(s.gh.issues[0].body, shown);
@@ -54,7 +60,7 @@ test('a dismissed monthly refusal stays closed until the next period', async () 
   const issue = s.gh.issues[0];
   assert.ok(issue);
   issue.state = 'closed';
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
   assert.equal(issueWrites(s.gh).length, 1);
@@ -76,15 +82,16 @@ for (const closedClean of [false, true]) test(`findings reopen a dismissed allow
   const issue = s.gh.issues[0];
   assert.equal(issue.state, 'open');
   issue.state = 'closed';
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
   assert.equal(issueWrites(s.gh).length, 1);
-  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['service-unavailable'])).env.CF_FAKE_CLI_FIXTURES;
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['run-capacity'])).env.CF_FAKE_CLI_FIXTURES;
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
-  assert.equal(issueWrites(s.gh).length, 1);
-  s.deps.now = () => Date.parse('2027-01-01T20:00:00Z');
+  assert.equal(issueWrites(s.gh).length, 2);
+  assert.match(issue.body, /Counterfact is still at capacity/);
+  setClock(s, '2027-01-01T20:00:00Z');
   s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['daily-recorded'])).env.CF_FAKE_CLI_FIXTURES;
   assert.equal(await run(s.deps), 0);
   assert.equal(s.gh.issues.length, 1);
@@ -92,7 +99,7 @@ for (const closedClean of [false, true]) test(`findings reopen a dismissed allow
   assert.match(issue.body, /\*\*Findings\*\*/);
   assert.doesNotMatch(issue.body, /counterfact-action:(?:closed-clean|allowance-only)/);
   issue.state = 'closed';
-  s.deps.now = () => Date.parse('2027-01-02T20:00:00Z');
+  setClock(s, '2027-01-02T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
 });
@@ -103,13 +110,13 @@ test('a partial recovery without findings preserves reopening after an allowance
   assert.equal(await run(s.deps), 0);
   const issue = s.gh.issues[0];
   issue.state = 'closed';
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   const partial = await fakeOptions(['daily-recorded-clean', 'service-unavailable']);
   s.deps.env.CF_FAKE_CLI_FIXTURES = partial.env.CF_FAKE_CLI_FIXTURES;
   await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
-  s.deps.now = () => Date.parse('2026-12-20T20:00:00Z');
+  setClock(s, '2026-12-20T20:00:00Z');
   s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['daily-recorded'])).env.CF_FAKE_CLI_FIXTURES;
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'open');
@@ -124,7 +131,7 @@ test('dismissing an allowance issue that still lists findings keeps later findin
   assert.equal(issue.state, 'open');
   assert.match(issue.body, /\*\*Findings\*\*/);
   issue.state = 'closed';
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['daily-recorded'])).env.CF_FAKE_CLI_FIXTURES;
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
@@ -163,11 +170,11 @@ test('daily-limit refusal updates an open issue at most once per Pacific day', a
   await setRefusal(s, { code: 'daily_run_limit', message: "this account has used today's Counterfact run." });
   assert.equal(await run(s.deps), 0);
   const shown = s.gh.issues[0].body;
-  s.deps.now = () => Date.parse('2026-12-19T03:00:00Z');
+  setClock(s, '2026-12-19T03:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(s.gh.issues[0].body, shown);
   assert.equal(issueWrites(s.gh).length, 1);
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(issueWrites(s.gh).length, 2);
 });
@@ -193,7 +200,7 @@ test('PR daily-limit replies follow the server reset period across Pacific dates
   const s = await setup();
   await setRefusal(s, { code: 'daily_run_limit', message: "this account has used today's Counterfact run." });
   assert.equal(await run(s.deps), 0);
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(commentWrites(s.gh).length, 1);
   await setRefusal(s, { code: 'daily_run_limit', resetsAt: '2027-01-02T08:00:00Z' });
@@ -229,7 +236,7 @@ test('an unchanged agent before a repeated refusal does not reopen a dismissed i
   const refusalPath = s.deps.env.CF_FAKE_CLI_FIXTURES;
   await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
   s.deps.env.CF_FAKE_CLI_FIXTURES = `${unchangedPath},${refusalPath}`;
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(s.gh.issues[0].state, 'closed');
   assert.equal(issueWrites(s.gh).length, 1);
@@ -252,7 +259,7 @@ for (const mode of ['daily', 'pull_request']) test(`${mode}: missing reset times
   assert.ok(body);
   assert.match(body, /the account has used all its Counterfact runs for this period\./);
   assert.doesNotMatch(body, /available again/);
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal((mode === 'daily' ? issueWrites(s.gh) : commentWrites(s.gh)).length, 1);
 });
@@ -265,9 +272,9 @@ test('deleted agent file fails before any CLI call',async()=>{const s=await setu
 test('empty token without id-token permission fails after change detection',async()=>{const s=await setup({token:''});assert.equal(await run(s.deps),1);assert.equal(s.calls.length,0);assert.match(s.annotations[0].message,/id-token: write/);});
 test('new findings post one comment and succeed',async()=>{const s=await setup();assert.equal(await run(s.deps),0);assert.equal(s.gh.comments.length,1);assert.match(s.gh.comments[0].body,/Approval is missing/);});
 for(const [fixture,expected] of [['pr-new-and-fixed',1],['pr-no-baseline',0],['pr-no-new',0]])test(`fail-on-new true for ${fixture}`,async()=>{const s=await setup({fixtures:[fixture],failOnNew:'true'});assert.equal(await run(s.deps),expected);assert.equal(s.gh.comments.length,1);if(expected)assert.match(s.annotations.at(-1).message,/adds 1 new Counterfact finding/);});
-test('service failures retry, warn, comment, and succeed',async()=>{const s=await setup({fixtures:['service-unreachable']});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,5);assert.deepEqual(s.sleeps,[15000,30000,60000,120000]);assert.ok(s.annotations.some(a=>a.kind==='warning'&&a.message.startsWith('Counterfact was unavailable, so A was not checked: ')));assert.match(s.gh.comments[0].body,/Counterfact was unavailable; this pull request was not checked\./);});
+test('ambiguous service failures retain five-minute retries and their diagnostic without dispatch',async()=>{const s=await setup({fixtures:['service-unreachable']});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,5);assert.deepEqual(s.sleeps,[15000,30000,60000,120000]);assert.ok(s.annotations.some(a=>a.kind==='warning'&&a.message.startsWith('Counterfact was unavailable,')));assert.match(s.gh.comments[0].body,/Counterfact was unavailable/);});
 test('out of runs stops later agents and is not retried',async()=>{const s=await setup({fixtures:['out-of-runs'],agents:2,github:{pullFiles:['skills/counterfact/SKILL.md','b.md']}});assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);const b=s.gh.comments[0].body;assert.equal((b.match(/This check didn't run:/g)||[]).length,1);assert.equal((b.match(/\]\(https/g)||[]).length,1);assert.ok(b.includes('[Choose a plan](https://app.counterfactlabs.example/plan).'));});
-test('missing origin fails with the CLI message',async()=>{const s=await setup({fixtures:['remote-required']});assert.equal(await run(s.deps),1);assert.match(s.annotations[0].message,/Git remote named origin/);});
+test('missing origin fails with the CLI message',async()=>{const s=await setup({fixtures:['remote-required']});assert.equal(await run(s.deps),1);assert.match(s.annotations[0].message,/Git remote named origin/);assert.match(s.logs.join('\n'), /code=ci_remote_required reason=/);});
 for(const [compare,stale] of [[{files:['README.md'],complete:true},false],[{files:['skills/counterfact/SKILL.md'],complete:true},true],[{files:[],complete:false},true]])test(`stale baseline ${JSON.stringify(compare)}`,async()=>{const s=await setup({github:{compare}});assert.equal(await run(s.deps),0);assert.equal(s.gh.comments[0].body.includes('changed after that commit'),stale);});
 test('null baseline commit skips compare API',async()=>{const s=await setup({fixtures:['pr-baseline-commit-null']});assert.equal(await run(s.deps),0);assert.equal(s.gh.calls.filter(c=>c.method==='compareFiles').length,0);});
 for(const [status,exit,kind] of [[403,1,'error'],[500,0,'warning']])test(`comment error ${status}`,async()=>{const s=await setup();s.gh.createIssueComment=async()=>{throw new GitHubError(status,'denied');};assert.equal(await run(s.deps),exit);assert.equal(s.annotations.at(-1).kind,kind);assert.match(s.annotations.at(-1).message,status===403?/pull-requests: write/:/could not post its comment/);});
@@ -279,17 +286,18 @@ test('superseded daily notices and keeps previous sections',async()=>{const old=
 test('issue 403 fails with permission fix',async()=>{const s=await setup({mode:'daily',fixtures:['daily-recorded']});s.gh.createIssue=async()=>{throw new GitHubError(403,'denied');};assert.equal(await run(s.deps),1);assert.match(s.annotations.at(-1).message,/issues: write/);});
 test('unexpected exception warns and succeeds',async()=>{const s=await setup();s.gh.listPullFiles=async()=>{throw new TypeError('broken');};assert.equal(await run(s.deps),0);assert.deepEqual(s.annotations,[{kind:'warning',message:'The Counterfact Action stopped unexpectedly, so nothing was checked: broken' + ' ' + discussionsHelp}]);});
 test('token is redacted from annotations and rendered text',async()=>{for(const mode of ['pull_request','daily']){const s=await setup({mode,fixtures:[mode==='daily'?'daily-recorded':'pr-new-and-fixed']});const p=join(s.deps.tempDir,'token-fixture.json');const f=JSON.parse(await readFile(s.deps.env.CF_FAKE_CLI_FIXTURES,'utf8'));f.stdout.findings[0].title='contains '+s.deps.env.CF_ACTION_TOKEN;await writeFile(p,JSON.stringify(f));s.deps.env.CF_FAKE_CLI_FIXTURES=p;assert.equal(await run(s.deps),0);assert.doesNotMatch(JSON.stringify([s.annotations,s.gh.comments,s.gh.issues]),/cf_secret_action/);assert.doesNotMatch((s.gh.comments[0]?.body??s.gh.issues[0]?.body??'').replaceAll('\\','').replaceAll('\u2060',''),/cf_secret_action/,'the visible Markdown must not contain the token');}});
-for (const mode of ['daily', 'pull_request']) test(`${mode}: exhausted time limit warns for each unchecked agent and succeeds`,async()=>{
- const s=await setup({mode,agents:2,fixtures:['service-unavailable'],github:{pullFiles:['skills/counterfact/SKILL.md','b.md']}});let clock=Date.parse('2026-12-18T20:00:00Z');s.deps.now=()=>clock;
+for (const mode of ['daily', 'pull_request']) test(`${mode}: no later agent starts after the analysis budget`,async()=>{
+ const s=await setup({mode,agents:2,fixtures:[mode === 'daily' ? 'daily-recorded' : 'pr-new-and-fixed'],github:{pullFiles:['skills/counterfact/SKILL.md','b.md']}});let clock=Date.parse('2026-12-18T20:00:00Z');s.deps.now=()=>clock;
  s.deps.cli.spawn=(...args)=>{s.calls.push(args);clock+=26*60_000;return spawn(...args);};
- assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);assert.deepEqual(s.annotations,[{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so A was not checked." + ' ' + discussionsHelp},{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so B was not checked." + ' ' + discussionsHelp}]);// A daily check with no findings opens no issue; the warnings above still show on the run.
- assert.equal(mode==='daily'?s.gh.issues.length:s.gh.comments.length,mode==='daily'?0:1);
+ assert.equal(await run(s.deps),0);assert.equal(s.calls.length,1);assert.deepEqual(s.sleeps,[]);
+ assert.deepEqual(s.annotations.at(-1),{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so B was not checked." + ' ' + discussionsHelp});
+ assert.equal(mode==='daily'?s.gh.issues.length:s.gh.comments.length,1);
 });
 test('retry backoff does not cross the overall analysis deadline',async()=>{
  const config=JSON.stringify({version:1,agents:['A','B','C'].map(name=>({name,files:[{path:'b.md',role:'prompt'}]}))});
- const s=await setup({mode:'daily',config,fixtures:['daily-recorded','daily-recorded','service-unavailable']});const start=Date.parse('2026-12-18T20:00:00Z');let clock=start;const advances=[900000,598000,1000];s.deps.now=()=>clock;
+ const s=await setup({mode:'daily',config,fixtures:['daily-recorded','daily-recorded','run-capacity']});const start=Date.parse('2026-12-18T20:00:00Z');let clock=start;const advances=[900000,538000,1000];s.deps.now=()=>clock;
  s.deps.cli.spawn=(...args)=>{clock+=advances[s.calls.length]??0;s.calls.push(args);return spawn(...args);};s.deps.sleep=async n=>{s.sleeps.push(n);clock+=n;};
- assert.equal(await run(s.deps),0);assert.equal(s.calls.length,3);assert.deepEqual(s.sleeps,[1000]);assert.equal(clock-start,25*60_000);assert.deepEqual(s.annotations.at(-1),{kind:'warning',message:"Counterfact reached this check's 25-minute time limit, so C was not checked." + ' ' + discussionsHelp});
+ assert.equal(await run(s.deps),0);assert.equal(s.calls.length,3);assert.deepEqual(s.sleeps,[]);assert.equal(clock-start,1439000);assert.deepEqual(s.annotations.at(-1),{kind:'warning',message:'Counterfact is still at capacity. Automatic retries have stopped to avoid repeating an analysis. The next daily check will try again automatically.'});
 });
 test('a CLI stopped by the remaining overall time reports the 25-minute warning', async t => {
   const s = await setup({ mode: 'daily', agents: 2, fixtures: ['daily-recorded'] });
@@ -299,7 +307,7 @@ test('a CLI stopped by the remaining overall time reports the 25-minute warning'
   t.mock.method(globalThis, 'setTimeout', (callback, milliseconds, ...args) =>
     realSetTimeout(callback, milliseconds === 10_000 ? 1 : milliseconds, ...args));
   s.deps.cli.spawn = (...args) => {
-    if (s.calls.length === 0) clock += 25 * 60_000 - 50;
+    if (s.calls.length === 0) clock += 24 * 60_000 - 50;
     else { clock += 50; args[2].env.CF_FAKE_CLI_HANG = '1'; }
     s.calls.push(args);
     return spawn(...args);
@@ -353,7 +361,7 @@ test('a slower daily run that started first cannot replace a later run in the is
   assert.equal(later.gh.issues[0].state, 'closed');
   const shown = later.gh.issues[0].body;
   const earlier = await setup({ mode: 'daily', fixtures: ['daily-recorded'], github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', body: shown }] } });
-  earlier.deps.now = () => Date.parse('2026-12-18T19:59:00Z');
+  setClock(earlier, '2026-12-18T19:59:00Z');
   assert.equal(await run(earlier.deps), 0);
   assert.equal(earlier.gh.issues[0].body, shown);
   const next = await setup({ mode: 'daily', fixtures: ['daily-unchanged'], github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', body: shown }] } });
@@ -400,11 +408,11 @@ test('a daily check with findings updates an issue a maintainer closed without r
   assert.ok(s.gh.issues[0].body.includes('**Findings**'));
 });
 
-for (const fixture of ['daily-run-limit', 'service-unavailable']) {
-  test(`${fixture} with no issue opens none`, async () => {
+for (const fixture of ['daily-run-limit', 'service-unavailable', 'run-capacity']) {
+  test(`${fixture} opens an issue only for capacity waiting`, async () => {
     const s = await setup({ mode: 'daily', fixtures: [fixture] });
     await run(s.deps);
-    assert.equal(s.gh.issues.length, 0);
+    assert.equal(s.gh.issues.length, fixture === 'run-capacity' ? 1 : 0);
   });
   test(`${fixture} leaves an issue the action closed closed`, async () => {
     const old = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed',
@@ -412,7 +420,7 @@ for (const fixture of ['daily-run-limit', 'service-unavailable']) {
     const s = await setup({ mode: 'daily', fixtures: [fixture], github: { issues: [old] } });
     await run(s.deps);
     assert.equal(s.gh.issues[0].state, 'closed');
-    assert.ok(!s.gh.calls.some(c => c.method === 'createIssue' || c.method === 'updateIssue'));
+    assert.equal(issueWrites(s.gh).length, fixture === 'run-capacity' ? 1 : 0);
   });
 }
 
@@ -427,6 +435,32 @@ function oidcSetup(options, exchange) {
     return { ...s, masked, summary };
   });
 }
+
+for (const [enabled, elapsed, tokenDuration, exchangeDuration, expected] of [
+  ['true', 0, 12_000, 20_000, [15_000, 30_000]],
+  ['false', 0, 12_000, 20_000, [15_000, 30_000]],
+  ['true', 1_420_000, 12_000, 0, [15_000, 8_000]],
+  ['true', 1_430_000, 4_000, 0, [10_000, 6_000]],
+  ['false', 1_430_000, 4_000, 0, [15_000, 30_000]],
+]) test(`sign-in request timeouts with capacity waiting ${enabled}, elapsed ${elapsed} ms`, async t => {
+  const s = await oidcSetup({}, { status: 'connected', token: oidcCredential });
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = enabled;
+  let time = s.deps.now();
+  s.deps.now = () => time;
+  const listPullFiles = s.gh.listPullFiles;
+  s.gh.listPullFiles = async (...args) => { time += elapsed; return listPullFiles(...args); };
+  const timeouts = [];
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', milliseconds => { timeouts.push(milliseconds); return timeout(milliseconds); });
+  s.deps.fetch = async url => {
+    const github = url.startsWith('https://pipelines.example.test/');
+    time += github ? tokenDuration : exchangeDuration;
+    return Response.json(github ? { value: 'jwt' } : { status: 'connected', token: oidcCredential });
+  };
+  assert.equal(await run(s.deps), 0);
+  assert.deepEqual(timeouts, expected);
+  assert.equal(s.calls.length, 1);
+});
 
 test('without a secret or id-token permission the job fails and names the line to add', async () => {
   const s = await setup({ token: '' });
@@ -536,9 +570,9 @@ for (const mode of ['daily', 'pull_request']) for (const timezone of ['UTC', 'Pa
   t.after(() => { if (previousTimezone === undefined) delete process.env.TZ; else process.env.TZ = previousTimezone; });
   const s = await setup({ mode });
   await setRefusal(s, { message: undefined, resetsAt: null });
-  s.deps.now = () => Date.parse('2027-01-01T07:59:00Z');
+  setClock(s, '2027-01-01T07:59:00Z');
   assert.equal(await run(s.deps), 0);
-  s.deps.now = () => Date.parse('2027-01-01T08:01:00Z');
+  setClock(s, '2027-01-01T08:01:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal((mode === 'daily' ? issueWrites(s.gh) : commentWrites(s.gh)).length, 2);
 });
@@ -547,10 +581,10 @@ test('a PR daily refusal without a reset gets a fresh notice on the next Pacific
   const s = await setup();
   await setRefusal(s, { code: 'daily_run_limit', resetsAt: null });
   assert.equal(await run(s.deps), 0);
-  s.deps.now = () => Date.parse('2026-12-19T03:00:00Z');
+  setClock(s, '2026-12-19T03:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(commentWrites(s.gh).length, 1);
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   assert.equal(await run(s.deps), 0);
   assert.equal(commentWrites(s.gh).length, 2);
 });
@@ -565,16 +599,17 @@ for (const mode of ['daily', 'pull_request']) test(`${mode}: the off switch rest
   assert.equal((mode === 'daily' ? issueWrites(s.gh) : commentWrites(s.gh)).length, mode === 'daily' ? 1 : 2);
 });
 
-test('the off switch restores both outage and refusal lines in a mixed daily run exactly', async () => {
+test('both off switches restore both outage and refusal lines in a mixed daily run exactly', async () => {
   const s = await setup({ mode: 'daily', agents: 2, fixtures: [...Array(5).fill('service-unavailable'), 'out-of-runs'], github: { issues: [{ ...await oldIssue(), state: 'open' }] } });
   s.deps.env.CF_ACTION_RUNOUT_ONCE = 'false';
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
   const legacy = await readFile(new URL('./fixtures/legacy/daily-refusal.md', import.meta.url), 'utf8');
   const expected = legacy.replace('\n\nThe daily check on December 18, 2026 did not run:', '\n\nThe daily check on December 18, 2026 could not run because Counterfact was unavailable. The findings below are from the last check that ran. ' + discussionsHelp + '\n\nThe daily check on December 18, 2026 did not run:');
   assert.equal(await run(s.deps), 0);
   assert.equal(s.gh.issues[0].body, expected);
   assert.equal(s.gh.issues.length, 1);
   assert.equal(s.calls.length, 6);
-  assert.ok(s.annotations.some(a => a.message.startsWith('Counterfact was unavailable, so A was not checked:')));
+  assert.ok(!s.logs.some(line => line.startsWith('Counterfact is at capacity,')));
   assert.ok(s.annotations.some(a => a.message.startsWith('Counterfact did not check B:')));
 });
 
@@ -604,7 +639,7 @@ test('new daily findings after a clean closure clear the automatic closure marke
   assert.equal(issue.state, 'open');
   assert.doesNotMatch(issue.body, /counterfact-action:closed-clean/);
   issue.state = 'closed';
-  s.deps.now = () => Date.parse('2026-12-19T20:00:00Z');
+  setClock(s, '2026-12-19T20:00:00Z');
   await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
   assert.equal(await run(s.deps), 0);
   assert.equal(issue.state, 'closed');
@@ -732,7 +767,7 @@ test('a requested check whose finished result cannot be read says so instead of 
 test('a request that checks nothing keeps the last results in the reply and says why it did not run', async () => {
   const cases = [
     { name: 'first refusal in a period', prepare: s => setRefusal(s, { code: 'daily_run_limit', message: "This account has used today's run, and the Free plan includes 1 run a day.", resetsAt: '2026-12-19T08:00:00Z' }), reason: /This check didn't run: this account has used today's run, and the Free plan includes 1 run a day\./, exit: 0 },
-    { name: 'outage', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['service-unreachable'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /Counterfact was unavailable, so A was not checked: /, exit: 0 },
+    { name: 'outage', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['service-unreachable'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /Counterfact was unavailable/, exit: 0 },
     { name: 'rejected token', prepare: async s => { s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['input-empty-token'])).env.CF_FAKE_CLI_FIXTURES; }, reason: /Counterfact could not check A: COUNTERFACT\\_TOKEN is malformed\./, exit: 1 },
   ];
   for (const c of cases) {
@@ -778,7 +813,7 @@ test('a second unchecked request replaces the earlier notice instead of stacking
 test('without earlier results an unchecked request keeps its current reply', async () => {
   const s = await setup({ fixtures: ['service-unreachable'] });
   assert.equal(await run(s.deps), 0);
-  assert.match(s.gh.comments[0].body, /Counterfact was unavailable; this pull request was not checked\./);
+  assert.match(s.gh.comments[0].body, /Counterfact was unavailable/);
   assert.doesNotMatch(s.gh.comments[0].body, /last check that ran/);
 });
 
@@ -808,7 +843,7 @@ test('a counterfact.yml problem keeps earlier results in the reply and says why 
   assert.match(body, /Approval is missing/);
   assert.ok(body.indexOf("This check didn't run") < body.indexOf('Counterfact checked commit'));
 });
-test('a CLI that cannot start records the spawn code and exit code in a plain log line',async()=>{const s=await setup({fixtures:['service-unreachable']});s.deps.cli.spawn=()=>{throw Object.assign(new Error('spawn npx ENOENT /secret'),{code:'ENOENT'});};assert.equal(await run(s.deps),0);assert.ok(s.logs.length>0);assert.ok(s.logs.every(line=>line==='Counterfact failure detail: step=analysis code=ENOENT'));});
+test('a CLI that cannot start records the spawn code and exit code in a plain log line',async()=>{const s=await setup({fixtures:['service-unreachable']});s.deps.cli.spawn=()=>{throw Object.assign(new Error('spawn npx ENOENT /secret'),{code:'ENOENT'});};assert.equal(await run(s.deps),0);assert.ok(s.logs.length>0);assert.ok(s.logs.filter(line=>line.startsWith('Counterfact failure detail:')).every(line=>line==='Counterfact failure detail: step=analysis code=ENOENT'));assert.equal(s.calls.length,0);assert.ok(!s.logs.some(line=>line.startsWith('Counterfact is at capacity,')));});
 test('a failed comment records the GitHub status without its message',async()=>{const s=await setup();s.gh.createIssueComment=async()=>{throw new GitHubError(422,'Validation Failed cf_secret');};assert.equal(await run(s.deps),0);assert.match(s.logs.at(-1),/^Counterfact failure detail: step=comment name=GitHubError status=422 at=[a-z]+\.mjs:\d+$/);assert.doesNotMatch(s.logs.join('\n'),/cf_secret|Validation/);});
 
 // CI-40: the job annotation names the plan link once, in plain text.
@@ -817,4 +852,504 @@ test('a refusal annotation names the plan link once', async () => {
   assert.equal(await run(s.deps), 0);
   const warning = s.annotations.find(a => a.message.startsWith('Counterfact did not check A:'));
   assert.equal(warning.message, "Counterfact did not check A: this account has used today's run, and the Free plan includes 1 run a day. Runs are available again on January 1 at 12:00 AM Pacific. Choose a plan: https://app.counterfactlabs.example/plan");
+});
+
+function enableDispatch(s, inputs = {}) {
+  s.deps.env.GITHUB_WORKFLOW_REF = 'owner/repo/.github/workflows/counterfact.yml@refs/heads/main';
+  s.deps.env.GITHUB_EVENT_NAME = 'workflow_dispatch';
+  s.deps.random = () => 0.5;
+  return writeFile(s.deps.env.GITHUB_EVENT_PATH, JSON.stringify({ repository: { default_branch: 'main' }, inputs }));
+}
+for (const fixture of ['run-capacity', 'free-cap-reached']) test(`${fixture}: waits past five minutes then dispatches once and posts one capacity reply`, async () => {
+  const s = await setup({ fixtures: [fixture], agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  await enableDispatch(s);
+  const summaries = []; s.deps.env.GITHUB_STEP_SUMMARY = '/summary'; s.deps.appendFile = async (_path, text) => summaries.push(text);
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0);
+  assert.equal(dispatches.length, 1); assert.ok(s.sleeps.reduce((a, b) => a + b, 0) > 300000);
+  assert.ok(s.deps.now() < Date.parse('2026-12-18T20:25:00Z'));
+  assert.equal(s.gh.comments.length, 1); assert.equal(commentWrites(s.gh).length, 1);
+  const message = 'Counterfact is still at capacity. A new run of this check will start automatically in 15 minutes.';
+  assert.ok(s.gh.comments[0].body.includes(message)); assert.doesNotMatch(s.gh.comments[0].body, /tomorrow|Try again|was unavailable/);
+  assert.ok(s.logs.some(line => line === 'Counterfact is at capacity, so this check is waiting and will start automatically. Next try in 15 seconds.'));
+  assert.ok(summaries.some(line => line.includes('Next try in 15 seconds.')));
+  assert.ok(summaries.some(line => line.includes(message)));
+});
+for (const status of [429, 503]) test(`sign-in ${status} waits with Retry-After and then runs automatically`, async () => {
+  const s = await oidcSetup({}, { status: 'connected', token: oidcCredential }); await enableDispatch(s);
+  let tries = 0;
+  s.deps.fetch = async url => {
+    if (url.startsWith('https://pipelines.example.test/')) return Response.json({ value: 'jwt' });
+    if (++tries === 1) return new Response(status === 429 ? 'Cloud Run capacity' : JSON.stringify({ code: 'unavailable' }), { status, headers: { 'Retry-After': '41' } });
+    return Response.json({ status: 'connected', token: oidcCredential });
+  };
+  assert.equal(await run(s.deps), 0); assert.equal(tries, 2); assert.deepEqual(s.sleeps, [41000]); assert.equal(s.calls.length, 1);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+});
+test('persistent sign-in capacity dispatches and reports without starting the CLI', async () => {
+  const s = await oidcSetup({}, {}); await enableDispatch(s);
+  s.deps.fetch = async url => url.startsWith('https://pipelines.example.test/') ? Response.json({ value: 'jwt' }) : Response.json({ code: 'unavailable' }, { status: 503 });
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 0); assert.equal(dispatches.length, 1);
+  assert.match(s.gh.comments[0].body, /A new run of this check will start automatically in 15 minutes/);
+});
+for (const mode of ['daily', 'pull_request']) for (const status of [429, 503]) for (const timeoutAt of ['GitHub', 'Counterfact']) test(`${mode}: sign-in ${status} followed by a budget-ending ${timeoutAt} timeout dispatches another retry`, async t => {
+  const s = await oidcSetup({ mode }, {});
+  await enableDispatch(s, { 'pull-request': mode === 'daily' ? '' : '7', 'capacity-attempt': '1', 'not-before': '2026-12-18T20:00:00Z', ...(mode === 'pull_request' ? { 'capacity-request': '1000:abc123456789' } : {}) });
+  if (mode === 'pull_request') s.gh.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  let time = s.deps.now(), refused = false, requestTimeout;
+  s.deps.now = () => time;
+  s.deps.sleep = async n => { time += n; s.sleeps.push(n); };
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', milliseconds => { requestTimeout = milliseconds; return timeout(milliseconds); });
+  s.deps.fetch = async url => {
+    const github = url.startsWith('https://pipelines.example.test/');
+    if (refused && github === (timeoutAt === 'GitHub')) {
+      assert.equal(requestTimeout, 5000);
+      time += requestTimeout;
+      throw new DOMException('timed out', 'TimeoutError');
+    }
+    if (github) return Response.json({ value: 'jwt' });
+    refused = true;
+    time += 1_430_000;
+    return Response.json({ code: 'unavailable' }, { status, headers: { 'Retry-After': '5' } });
+  };
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  s.deps.cli.resolve = ['npm', 'install'];
+  assert.equal(await run(s.deps), 0);
+  assert.equal(dispatches.length, 1);
+  assert.equal(dispatches[0][2]['pull-request'], mode === 'daily' ? '' : '7');
+  assert.equal(dispatches[0][2]['capacity-attempt'], '2');
+  assert.equal(dispatches[0][2]['not-before'], '2026-12-18T20:39:00.000Z');
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual(s.sleeps, [5000]);
+  assert.equal(s.deps.now(), Date.parse('2026-12-18T20:24:00Z'));
+  const entries = mode === 'daily' ? s.gh.issues : s.gh.comments;
+  assert.equal(entries.length, 1);
+  assert.match(entries[0].body, /A new run of this check will start automatically in 15 minutes/);
+  assert.doesNotMatch(entries[0].body, /could not sign in|No further retry is scheduled/);
+  assert.ok(s.summary.some(text => text.includes('A new run of this check will start automatically in 15 minutes')));
+  if (mode === 'pull_request') {
+    assert.equal(dispatches[0][2]['capacity-request'], '1000:abc123456789');
+    assert.match(entries[0].body, /Earlier findings stay visible/);
+    assert.equal(commentWrites(s.gh).length, 1);
+  }
+});
+for (const mode of ['daily', 'pull_request']) for (const priorCapacity of [false, true]) test(`${mode}: sign-in timeout stays a failure with ${priorCapacity ? 'capacity before the budget ends' : 'no earlier capacity at the budget end'}`, async () => {
+  const s = await oidcSetup({ mode }, {});
+  await enableDispatch(s, { 'pull-request': mode === 'daily' ? '' : '7', 'capacity-attempt': '1', 'not-before': '2026-12-18T20:00:00Z', ...(mode === 'pull_request' ? { 'capacity-request': '1000:abc123456789' } : {}) });
+  if (mode === 'pull_request') s.gh.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  let time = s.deps.now(), tries = 0;
+  s.deps.now = () => time;
+  s.deps.sleep = async n => { time += n; s.sleeps.push(n); };
+  s.deps.fetch = async url => {
+    if (url.startsWith('https://pipelines.example.test/')) return Response.json({ value: 'jwt' });
+    if (priorCapacity && tries++ === 0) return Response.json({}, { status: 503, headers: { 'Retry-After': '5' } });
+    time = Date.parse(priorCapacity ? '2026-12-18T20:23:59.999Z' : '2026-12-18T20:24:00Z');
+    throw new DOMException('timed out', 'TimeoutError');
+  };
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0);
+  assert.deepEqual(dispatches, []);
+  assert.equal(s.calls.length, 0);
+  assert.ok(s.annotations.some(entry => entry.kind === 'warning' && entry.message.includes('could not sign in')));
+  if (mode === 'pull_request') {
+    assert.match(s.gh.comments[0].body, /could not sign in.*No further retry is scheduled for this request/);
+    assert.doesNotMatch(s.gh.comments[0].body, /will start automatically|capacity-request:/);
+  } else assert.equal(s.gh.issues.length, 0);
+});
+test('known reset beyond this job skips waits, and later retries edit the one reply while keeping findings', async () => {
+  const s = await setup(); await enableDispatch(s); assert.equal(await run(s.deps), 0);
+  const output = await fixture('run-capacity'); output.stdout.error.resetsAt = '2026-12-18T22:00:00Z';
+  const file = join(s.deps.tempDir, 'capacity.json'); await writeFile(file, JSON.stringify(output)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  for (let i = 0; i < 2; i++) assert.equal(await run(s.deps), 0);
+  assert.deepEqual(s.sleeps, []); assert.equal(dispatches.length, 2); assert.equal(s.gh.comments.length, 1);
+  assert.match(s.gh.comments[0].body, /automatically in 120 minutes/); assert.match(s.gh.comments[0].body, /Approval is missing/);
+  assert.equal((s.gh.comments[0].body.match(/Counterfact is still at capacity/g) ?? []).length, 1);
+});
+test('403 dispatch fallback is posted in the same PR comment', async () => {
+  const s = await setup({ fixtures: ['run-capacity'] }); await enableDispatch(s);
+  s.gh.dispatchWorkflow = async () => { throw new GitHubError(403, 'denied'); };
+  assert.equal(await run(s.deps), 0);
+  assert.ok(s.gh.comments[0].body.includes("Counterfact is still at capacity. To retry this pull request check, add `actions: write` to the workflow's permissions and comment `/counterfact` again."));
+});
+test('a daily capacity check keeps an unchanged retry notice in the one issue', async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['run-capacity'] }); await enableDispatch(s);
+  s.gh.dispatchWorkflow = async () => {};
+  assert.equal(await run(s.deps), 0); assert.equal(s.gh.issues.length, 1);
+  assert.match(s.gh.issues[0].body, /new run of this check will start automatically/);
+  assert.equal(await run(s.deps), 0); assert.equal(s.gh.issues.length, 1);
+  assert.equal(issueWrites(s.gh).length, 1);
+});
+
+for (const partial of [false, true]) test(`capacity preserves reopening of an issue the Action closed, partial results: ${partial}`, async () => {
+  const previous = { number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed',
+    body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] }) + '\n<!-- counterfact-action:closed-clean -->' };
+  const s = await setup({ mode: 'daily', agents: partial ? 2 : 1, fixtures: partial ? ['daily-recorded', 'run-capacity'] : ['run-capacity'], github: { issues: [previous] } });
+  await enableDispatch(s); s.gh.dispatchWorkflow = async () => {};
+  assert.equal(await run(s.deps), 0);
+  if (partial) assert.equal(s.gh.issues[0].state, 'open');
+  else {
+    assert.equal(s.gh.issues[0].state, 'closed');
+    assert.ok(s.gh.issues[0].body.endsWith('<!-- counterfact-action:closed-clean -->'));
+    s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['daily-recorded'])).env.CF_FAKE_CLI_FIXTURES;
+    assert.equal(await run(s.deps), 0); assert.equal(s.gh.issues[0].state, 'open');
+  }
+  assert.match(s.gh.issues[0].body, /Approval is missing/);
+});
+
+for (const legacy of [false, true]) test(`partial capacity keeps previous findings for the blocked PR agent, legacy notices: ${legacy}`, async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  await enableDispatch(s); if (legacy) s.deps.env.CF_ACTION_RUNOUT_ONCE = 'false';
+  const previous = await fixture('pr-new-and-fixed'); previous.stdout.findings[0].title = 'B previous finding';
+  const file = join(s.deps.tempDir, 'previous-b.json'); await writeFile(file, JSON.stringify(previous));
+  s.deps.env.CF_FAKE_CLI_FIXTURES += ',' + file;
+  assert.equal(await run(s.deps), 0); assert.match(s.gh.comments[0].body, /B previous finding/);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['pr-no-new', 'run-capacity'])).env.CF_FAKE_CLI_FIXTURES;
+  await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0'); s.gh.dispatchWorkflow = async () => {};
+  assert.equal(await run(s.deps), 0); assert.equal(s.gh.comments.length, 1);
+  assert.match(s.gh.comments[0].body, /B previous finding/); assert.match(s.gh.comments[0].body, /No new problems found/);
+  assert.equal((s.gh.comments[0].body.match(/Counterfact is still at capacity/g) ?? []).length, 1);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['run-capacity'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 0); assert.equal(s.gh.comments.length, 1); assert.match(s.gh.comments[0].body, /B previous finding/);
+});
+
+for (const mode of ['pull_request', 'daily']) test(`${mode}: capacity recovers and publishes the existing successful result`, async () => {
+  const s = await setup({ mode, fixtures: ['run-capacity', mode === 'daily' ? 'daily-recorded' : 'pr-new-and-fixed'] }); await enableDispatch(s);
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 2); assert.deepEqual(s.sleeps, [15000]); assert.deepEqual(dispatches, []);
+  const body = mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body;
+  assert.match(body, /Approval is missing/); assert.doesNotMatch(body, /Counterfact is still at capacity/);
+});
+test('the pinned CLI per-token Retry-After wording determines the next attempt', async () => {
+  const s = await setup({ fixtures: ['rate-limited', 'pr-no-new'] }); await enableDispatch(s);
+  assert.equal(await run(s.deps), 0); assert.deepEqual(s.sleeps, [42000]); assert.match(s.gh.comments[0].body, /No new problems found/);
+});
+test('legacy global free cap waits and recovers while the account spend refusal still fails', async () => {
+  const capacity = await setup({ fixtures: ['free-cap-reached', 'pr-no-new'] }); await enableDispatch(capacity);
+  assert.equal(await run(capacity.deps), 0); assert.deepEqual(capacity.sleeps, [15000]);
+  const account = await setup({ fixtures: ['org-spend-limit'] }); await enableDispatch(account);
+  assert.equal(await run(account.deps), 1); assert.deepEqual(account.sleeps, []); assert.equal(account.calls.length, 1);
+  assert.match(account.gh.comments[0].body, /account spending limit was reached/);
+});
+test('sign-in and CLI capacity waits consume the same budget', async () => {
+  const s = await oidcSetup({ fixtures: ['run-capacity'] }, {}); await enableDispatch(s);
+  let tries = 0; const dispatches = [];
+  s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  s.deps.fetch = async url => {
+    if (url.startsWith('https://pipelines.example.test/')) return Response.json({ value: 'jwt' });
+    return ++tries <= 4 ? Response.json({ code: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '300' } }) : Response.json({ status: 'connected', token: oidcCredential });
+  };
+  assert.equal(await run(s.deps), 0); assert.equal(tries, 5); assert.equal(dispatches.length, 1);
+  const total = s.sleeps.reduce((a, b) => a + b, 0);
+  assert.ok(total > 1200000 && total < 1440000); assert.equal(s.calls.length, 5);
+});
+test('the last permitted retry reports the chain cap without another dispatch', async () => {
+  const s = await setup({ fixtures: ['run-capacity'] }); await enableDispatch(s, { 'capacity-attempt': '8' });
+  const output = await fixture('run-capacity'); output.stdout.error.resetsAt = '2026-12-18T22:00:00Z';
+  const file = join(s.deps.tempDir, 'last-capacity.json'); await writeFile(file, JSON.stringify(output)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.deepEqual(dispatches, []); assert.deepEqual(s.sleeps, []);
+  assert.match(s.gh.comments[0].body, /limit of 8 automatic retries/);
+});
+test('a capacity retry killed by its remaining budget never dispatches an ambiguous analysis', async t => {
+  const s = await setup(); await enableDispatch(s);
+  const output = await fixture('run-capacity'); output.stdout.error.retryAfterSeconds = 5;
+  const file = join(s.deps.tempDir, 'near-deadline.json'); await writeFile(file, JSON.stringify(output)); s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  let clock = Date.parse('2026-12-18T20:00:00Z'); s.deps.now = () => clock;
+  s.deps.sleep = async n => { clock += n; s.sleeps.push(n); };
+  const timeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timeout(fn, [5000, 10000].includes(ms) ? 1 : ms, ...args));
+  s.deps.cli.spawn = (...args) => {
+    if (s.calls.length === 0) clock += 1430000;
+    else { args[2].env.CF_FAKE_CLI_HANG = '1'; clock += 5000; }
+    s.calls.push(args); return spawn(...args);
+  };
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 2); assert.equal(dispatches.length, 0);
+  assert.deepEqual(s.sleeps, [5000]); assert.doesNotMatch(s.gh.comments[0].body, /A new run of this check will start automatically/);
+});
+
+for (const mode of ['pull_request', 'daily']) test(`${mode}: a timeout never dispatches another analysis`, async t => {
+  const s = await setup({ mode }); await enableDispatch(s);
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  const timeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => timeout(fn, ms >= 5000 ? 1 : ms, ...args));
+  s.deps.cli.spawn = (...args) => { args[2].env.CF_FAKE_CLI_HANG = '1'; s.calls.push(args); return spawn(...args); };
+  assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 1); assert.deepEqual(s.sleeps, []); assert.deepEqual(dispatches, []);
+  assert.doesNotMatch(JSON.stringify([s.annotations, s.gh.comments, s.gh.issues]), /at capacity/);
+  assert.match(s.logs.join('\n'), /timed_out/);
+});
+for (const mode of ['pull_request', 'daily']) test(`${mode}: partial success never dispatches successful agents again`, async () => {
+  const s = await setup({ mode, agents: 2, fixtures: [mode === 'daily' ? 'daily-recorded' : 'pr-no-new', 'run-capacity'], github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  await enableDispatch(s); const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.deepEqual(dispatches, []);
+  const body = mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body;
+  assert.match(body, /automatic retries have stopped/i); assert.doesNotMatch(body, /A new run of this check will start/);
+});
+test('late sign-in recovery defers before npm instead of failing installation', async () => {
+  const s = await oidcSetup({}, {}); await enableDispatch(s);
+  let time = Date.parse('2026-12-18T20:00:00Z'); s.deps.now = () => time;
+  s.deps.sleep = async n => { time += n; s.sleeps.push(n); };
+  let tries = 0;
+  s.deps.fetch = async url => {
+    if (url.startsWith('https://pipelines.example.test/')) return Response.json({ value: 'jwt' });
+    if (++tries === 1) return Response.json({}, { status: 503 });
+    time = Date.parse('2026-12-18T20:24:00Z');
+    return Response.json({ status: 'connected', token: oidcCredential });
+  };
+  s.deps.cli.resolve = ['npm', 'install'];
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 0); assert.equal(dispatches.length, 1);
+  assert.doesNotMatch(JSON.stringify(s.annotations), /could not be installed/);
+});
+for (const existingConnect of [false, true]) test(`capacity-only issue dismissal does not hide the first findings, previous connect notice: ${existingConnect}`, async () => {
+  const s = await setup({ mode: 'daily', fixtures: ['run-capacity'] }); await enableDispatch(s);
+  if (existingConnect) {
+    const { publishConnectIssue } = await import('../src/issue.mjs');
+    await publishConnectIssue(s.gh, 'https://console.example/connect');
+  }
+  s.gh.dispatchWorkflow = async () => {};
+  assert.equal(await run(s.deps), 0); const issue = s.gh.issues[0]; issue.state = 'closed';
+  assert.equal(await run(s.deps), 0); assert.equal(issue.state, 'closed');
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['daily-recorded'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 0); assert.equal(issue.state, 'open'); assert.match(issue.body, /\*\*Findings\*\*/);
+});
+test('capacity off switch restores five-minute service retry and the old reply', async () => {
+  const s = await setup({ fixtures: ['service-unavailable'] }); await enableDispatch(s);
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false'; const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 5); assert.deepEqual(s.sleeps, [15000,30000,60000,120000]); assert.deepEqual(dispatches, []);
+  assert.match(s.gh.comments[0].body, /Counterfact was unavailable/); assert.doesNotMatch(s.logs.join('\n'), /at capacity/);
+});
+test('capacity failure logs retain sanitized code, reason and stderr on each attempt', async () => {
+  const s = await setup({ fixtures: ['run-capacity', 'pr-no-new'] }); await enableDispatch(s);
+  const output = await fixture('run-capacity'); output.stdout.error.message = 'capacity cf_secret_action'; output.stderr = 'server refused cf_secret_action';
+  const file = join(s.deps.tempDir, 'diagnostic.json'); await writeFile(file, JSON.stringify(output));
+  s.deps.env.CF_FAKE_CLI_FIXTURES = file + ',' + (await fakeOptions(['pr-no-new'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.logs.join('\n'), /run_capacity_used/); assert.match(s.logs.join('\n'), /capacity \[redacted\]/); assert.match(s.logs.join('\n'), /server refused \[redacted\]/);
+  assert.doesNotMatch(s.logs.join('\n'), /cf_secret_action/);
+});
+
+for (const oncePerPeriod of ['true', 'false']) test(`a dispatched PR retry marks its own promise and clears it after recovery, once-per-period: ${oncePerPeriod}`, async () => {
+  const s = await setup({ fixtures: ['pr-new-and-fixed'] });
+  s.deps.env.CF_ACTION_RUNOUT_ONCE = oncePerPeriod;
+  assert.equal(await run(s.deps), 0);
+  await enableDispatch(s);
+  s.deps.env.GITHUB_RUN_ID = '1000';
+  s.gh.getWorkflowRun = async () => ({ title: 'Counterfact workflow_dispatch 7 manual', attempt: 1 });
+  s.gh.dispatchWorkflow = async () => {};
+  const output = await fixture('run-capacity');
+  output.stdout.error.resetsAt = '2026-12-18T22:00:00Z';
+  const path = join(s.deps.tempDir, 'deferred.json');
+  await writeFile(path, JSON.stringify(output));
+  s.deps.env.CF_FAKE_CLI_FIXTURES = path;
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.comments.length, 1);
+  assert.match(s.gh.comments[0].body, /<!-- counterfact-action:capacity-request:1000:abc123456789 -->/);
+  assert.match(s.gh.comments[0].body, /will start automatically/);
+  assert.match(s.gh.comments[0].body, /Approval is missing/);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['pr-no-new'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.comments.length, 1);
+  assert.doesNotMatch(s.gh.comments[0].body, /capacity-request:|will start automatically/);
+  assert.match(s.gh.comments[0].body, /No new problems found/);
+});
+
+for (const name of ['service-unavailable', 'service-unreachable']) test(`${name}: an ambiguous service failure retries locally without dispatching`, async () => {
+  const s = await setup({ fixtures: [name] }); await enableDispatch(s);
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0); assert.equal(s.calls.length, 5); assert.deepEqual(dispatches, []); assert.deepEqual(s.sleeps, [15000,30000,60000,120000]);
+  assert.doesNotMatch(JSON.stringify([s.annotations, s.logs, s.gh.comments]), /at capacity/);
+  assert.match(s.logs.join('\n'), /console_un/);
+});
+
+test('a generic exit-3 outage can recover within the former retry budget', async () => {
+  const s = await setup({ fixtures: ['service-unavailable', 'service-unreachable', 'pr-no-new'] });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 3);
+  assert.deepEqual(s.sleeps, [15000, 30000]);
+  assert.match(s.gh.comments[0].body, /No new problems found/);
+  assert.doesNotMatch(s.gh.comments[0].body, /was unavailable|at capacity/);
+});
+
+test('explicit capacity after a generic service failure cannot redispatch a possibly started analysis', async () => {
+  const s = await setup({ fixtures: ['service-unavailable'] });
+  await enableDispatch(s);
+  const output = await fixture('run-capacity');
+  output.stdout.error.resetsAt = '2026-12-18T22:00:00Z';
+  const path = join(s.deps.tempDir, 'capacity-after-outage.json');
+  await writeFile(path, JSON.stringify(output));
+  s.deps.env.CF_FAKE_CLI_FIXTURES += ',' + path;
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0);
+  assert.deepEqual(dispatches, []);
+  assert.equal(s.calls.length, 2);
+  assert.deepEqual(s.sleeps, [15000]);
+  assert.match(s.gh.comments[0].body, /Automatic retries have stopped to avoid repeating an analysis/);
+  assert.doesNotMatch(s.gh.comments[0].body, /new run of this check will start/);
+});
+
+for (const failure of ['spawn', 'no JSON', 'analysis id']) test(`capacity off switch restores five attempts for ${failure}`, async () => {
+  const s = await setup({ fixtures: ['garbage'] });
+  await enableDispatch(s);
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  if (failure === 'spawn') s.deps.cli.command = ['/does-not-exist'];
+  if (failure === 'analysis id') {
+    const output = await fixture('service-unavailable');
+    output.stdout.checkId = 'already-started';
+    const path = join(s.deps.tempDir, 'started-failure.json');
+    await writeFile(path, JSON.stringify(output));
+    s.deps.env.CF_FAKE_CLI_FIXTURES = path;
+  }
+  const dispatches = []; s.gh.dispatchWorkflow = async (...args) => dispatches.push(args);
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 5);
+  assert.deepEqual(s.sleeps, [15000, 30000, 60000, 120000]);
+  assert.deepEqual(dispatches, []);
+  assert.match(s.gh.comments[0].body, /Counterfact was unavailable/);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: capacity off switch keeps free_cap_reached as an input failure`, async () => {
+  const s = await setup({ mode, fixtures: ['free-cap-reached'] });
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual(s.sleeps, []);
+  assert.ok(s.annotations.some(a => a.kind === 'error' && a.message.includes("can't start new analyses today")));
+});
+
+test('capacity off switch allows analyses in the final minute and stops at 25 minutes', async () => {
+  const config = JSON.stringify({ version: 1, agents: ['A', 'B', 'C'].map(name => ({ name, files: [{ path: 'b.md', role: 'prompt' }] })) });
+  const s = await setup({ mode: 'daily', config, fixtures: ['daily-recorded'] });
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  let time = Date.parse('2026-12-18T20:00:00Z');
+  s.deps.now = () => time;
+  s.deps.cli.spawn = (...args) => {
+    time += s.calls.length === 0 ? 24.5 * 60_000 : 30_000;
+    s.calls.push(args); return spawn(...args);
+  };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 2);
+  assert.match(s.annotations.at(-1).message, /25-minute time limit, so C was not checked/);
+});
+
+test('capacity off switch retries a CLI timeout under the former budget', async t => {
+  const s = await setup();
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  s.deps.env.CF_FAKE_CLI_HANG = '1';
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, milliseconds, ...args) =>
+    realSetTimeout(callback, milliseconds === 900_000 || milliseconds === 10_000 ? 5 : milliseconds, ...args));
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 5);
+  assert.deepEqual(s.sleeps, [15000, 30000, 60000, 120000]);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: capacity off switch restores exhausted time limit warnings for each unchecked agent`, async () => {
+  const s = await setup({ mode, agents: 2, fixtures: ['service-unavailable'], github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  let clock = Date.parse('2026-12-18T20:00:00Z'); s.deps.now = () => clock;
+  s.deps.cli.spawn = (...args) => { s.calls.push(args); clock += 26 * 60_000; return spawn(...args); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual(s.sleeps, []);
+  assert.deepEqual(s.annotations, ['A', 'B'].map(name => ({ kind: 'warning', message: `Counterfact reached this check's 25-minute time limit, so ${name} was not checked. ` + discussionsHelp })));
+  assert.equal(mode === 'daily' ? s.gh.issues.length : s.gh.comments.length, mode === 'daily' ? 0 : 1);
+});
+
+test('capacity off switch restores retry backoff that does not cross the overall analysis deadline', async () => {
+  const config = JSON.stringify({ version: 1, agents: ['A', 'B', 'C'].map(name => ({ name, files: [{ path: 'b.md', role: 'prompt' }] })) });
+  const s = await setup({ mode: 'daily', config, fixtures: ['daily-recorded', 'daily-recorded', 'service-unavailable'] });
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = 'false';
+  const start = Date.parse('2026-12-18T20:00:00Z'); let clock = start;
+  const advances = [900000, 598000, 1000]; s.deps.now = () => clock;
+  s.deps.cli.spawn = (...args) => { clock += advances[s.calls.length] ?? 0; s.calls.push(args); return spawn(...args); };
+  s.deps.sleep = async n => { s.sleeps.push(n); clock += n; };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.calls.length, 3);
+  assert.deepEqual(s.sleeps, [1000]);
+  assert.equal(clock - start, 25 * 60_000);
+  assert.deepEqual(s.annotations.at(-1), { kind: 'warning', message: "Counterfact reached this check's 25-minute time limit, so C was not checked. " + discussionsHelp });
+});
+
+for (const failure of ['sign-in 500', 'sign-in timeout', 'id-token permission', 'CLI install', 'file listing']) test(`a PR retry clears its promise after ${failure}`, async () => {
+  const s = await oidcSetup({}, { status: 'connected', token: oidcCredential });
+  await enableDispatch(s, { 'pull-request': '7', 'capacity-attempt': '1', 'not-before': '2026-12-18T20:00:00Z', 'capacity-request': '1000:abc123456789' });
+  s.gh.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  if (failure === 'sign-in 500') s.deps.fetch = async url => url.startsWith('https://pipelines.example.test/') ? Response.json({ value: 'jwt' }) : new Response('offline', { status: 500 });
+  if (failure === 'sign-in timeout') s.deps.fetch = async () => { throw new DOMException('timed out', 'TimeoutError'); };
+  if (failure === 'id-token permission') delete s.deps.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (failure === 'CLI install') s.deps.cli.resolve = [process.execPath, '-e', 'process.exit(1)'];
+  if (failure === 'file listing') s.gh.listPullFiles = async () => { throw Error('offline'); };
+  const status = await run(s.deps);
+  assert.equal(status, ['CLI install', 'id-token permission'].includes(failure) ? 1 : 0);
+  assert.equal(s.gh.comments.length, 1);
+  const body = s.gh.comments[0].body;
+  assert.doesNotMatch(body, /will start automatically|capacity-request:/);
+  assert.match(body, /No further retry is scheduled for this request/);
+  assert.match(body, failure.startsWith('sign-in') || failure === 'id-token permission' ? /could not sign in/ : failure === 'CLI install' ? /CLI could not be installed/ : /unexpected error/);
+  assert.match(body, /Earlier findings stay visible/);
+  assert.match(body, /The findings below are from the last check that ran/);
+  assert.equal(s.calls.length, failure === 'CLI install' ? 3 : 0);
+});
+
+test('an early exit from an old retry cannot replace a newer request comment', async () => {
+  const s = await setup();
+  await enableDispatch(s, { 'capacity-attempt': '1', 'capacity-request': '1000:abc123456789' });
+  const body = waitingComment('1200:abc123456789');
+  s.gh.comments.push({ id: 7, userType: 'Bot', body });
+  s.gh.listPullFiles = async () => { throw Error('offline'); };
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.comments[0].body, body);
+});
+
+for (const requestRun of ['1000', '1200', '1400']) test(`a new request failing sign-in only clears an older promise, origin ${requestRun}`, async () => {
+  const s = await oidcSetup({}, {});
+  await enableDispatch(s, { 'pull-request': '7' });
+  s.deps.env.GITHUB_RUN_ID = '1200';
+  const body = waitingComment(`${requestRun}:abc123456789`);
+  s.gh.comments.push({ id: 7, userType: 'Bot', body });
+  s.deps.fetch = async () => { throw new DOMException('timed out', 'TimeoutError'); };
+  assert.equal(await run(s.deps), 0);
+  if (requestRun === '1000') {
+    assert.doesNotMatch(s.gh.comments[0].body, /will start automatically|capacity-request:/);
+    assert.match(s.gh.comments[0].body, /A newer request replaced this automatic retry. No further retry is scheduled for this request\./);
+    assert.match(s.gh.comments[0].body, /Earlier findings stay visible/);
+  } else assert.equal(s.gh.comments[0].body, body);
+  assert.equal(s.calls.length, 0);
+});
+
+for (const enabled of ['true', 'false']) test(`CLI stderr is logged line by line with capacity waiting ${enabled}`, async () => {
+  const s = await setup();
+  s.deps.env.CF_ACTION_CAPACITY_WAIT = enabled;
+  const output = await fixture('pr-no-new');
+  output.stderr = 'first cf_secret_action\r\n::error::second line\nlast line\n';
+  const path = join(s.deps.tempDir, 'multiline-stderr.json');
+  await writeFile(path, JSON.stringify(output)); s.deps.env.CF_FAKE_CLI_FIXTURES = path;
+  assert.equal(await run(s.deps), 0);
+  assert.ok(s.logs.includes('first [redacted]'));
+  assert.ok(s.logs.includes('::error::second line'));
+  assert.ok(s.logs.includes('last line'));
+  assert.ok(s.logs.every(line => !/[\r\n]/.test(line)));
+});
+
+test('a repeated allowance refusal replaces an automatic retry promise while keeping previous findings', async () => {
+  const s = await setup({ fixtures: ['out-of-runs'] });
+  assert.equal(await run(s.deps), 0);
+  const refusal = s.gh.comments[0].body.match(/<!-- counterfact-action:refusal:[A-Za-z0-9_-]+ -->/)[0];
+  s.gh.comments[0].body = waitingComment('1000:abc123456789').replace('<!-- counterfact-action -->', '<!-- counterfact-action -->\n\n' + refusal);
+  await enableDispatch(s, { 'pull-request': '7', 'capacity-attempt': '1', 'not-before': '2026-12-18T20:00:00Z', 'capacity-request': '1000:abc123456789' });
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.comments.length, 1);
+  const body = s.gh.comments[0].body;
+  assert.doesNotMatch(body, /will start automatically|capacity-request:/);
+  assert.match(body, /This check didn't run: this account has used its 3 runs for this month/);
+  assert.ok(body.includes(refusal));
+  assert.match(body, /Earlier findings stay visible/);
+  assert.match(body, /The findings below are from the last check that ran/);
+  const writes = commentWrites(s.gh).length;
+  assert.equal(await run(s.deps), 0);
+  assert.equal(commentWrites(s.gh).length, writes, 'ordinary same-period refusal suppression still applies');
 });

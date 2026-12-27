@@ -26,7 +26,7 @@ for (const list of ['findings', 'fixedFindings']) for (const fields of [{ severi
     kind: 'service', message: "Counterfact's output could not be read.", retryable: false, unreadableField: list,
   });
 });
-test('timeout is a retryable service failure',async()=>{const o=await fakeOptions();o.env.CF_FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100,killGraceMs:100})).kind,'service');});
+test('timeout is a service failure that cannot be retried',async()=>{const o=await fakeOptions();o.env.CF_FAKE_CLI_HANG='1';assert.equal(classify(await runCli({...o,timeoutMs:100,killGraceMs:100})).kind,'service');});
 test('runs from temp with token and CI; captures stdout',async()=>{const o=await fakeOptions();const raw=await runCli(o);assert.match(raw.stdout,/schemaVersion/);assert.doesNotMatch(raw.stdout,/cf_test/);const logged=JSON.parse((await readFile(o.env.CF_FAKE_CLI_ARGV_LOG,'utf8')).trim());delete logged.envKeys;assert.deepEqual(logged,{args:[],cwd:o.cwd,ci:'true',hasToken:true});});
 test('spawn failures are classified as service errors',async()=>assert.equal(classify(await runCli({command:['/does-not-exist'],args:[],env:{},cwd:'/tmp'})).kind,'service'));
 test('timeout terminates a launcher and its analysis child',async()=>{
@@ -152,7 +152,45 @@ test('human lines around the JSON result do not hide it', async () => {
     assert.notEqual(expected.kind, 'service');
   }
 });
-test('output with no JSON result of this schema stays unreadable and retryable', () => {
+test('output with no JSON result of this schema is not retried', () => {
   for (const stdout of ['Full results: https://example.test\n', '{"schemaVersion":2,"status":"done"}\nFull results: x\n', '[1]\nnull\n"text"\n'])
-    assert.deepEqual(classify({ exitCode: 0, stdout }), { kind: 'service', message: "Counterfact's output could not be read.", retryable: true });
+    assert.deepEqual(classify({ exitCode: 0, stdout }), { kind: 'service', message: "Counterfact's output could not be read.", retryable: false });
+});
+
+for (const [code, message, seconds] of [
+  ['rate_limited', 'Too many requests. Try again in about 42 seconds.', 42],
+  ['rate_limited', 'Too many requests. Try again in about 2 minutes.', 120],
+  ['rate_limited', 'Too many requests. Try again in about 1 hour.', 3600],
+  ['run_capacity_used', "Counterfact can't start new analyses today. Try again tomorrow; this didn't use a run.", undefined],
+  ['unavailable', 'The analysis service is unavailable.', undefined],
+  ['console_unavailable', 'The console is unavailable.', undefined],
+]) test(`pinned CLI service refusal ${code} keeps code and exposed wait`, () => {
+  const result = classify({ exitCode: 3, stdout: JSON.stringify({ schemaVersion: 1, status: 'failed', error: { class: 'service_error', code, message } }) });
+  assert.equal(result.code, code); assert.equal(result.retryAfterSeconds, seconds); assert.equal(result.retryable, true);
+});
+test('service timing fields are accepted when supplied by a future CLI', () => {
+  const result = classify({ exitCode: 3, stdout: JSON.stringify({ schemaVersion: 1, error: { class: 'service_error', code: 'run_capacity_used', message: 'capacity', retryAfterSeconds: 90, resetsAt: '2026-12-26T22:00:00Z' } }) });
+  assert.equal(result.resetsAt, '2026-12-26T22:00:00Z'); assert.equal(result.retryAfterSeconds, 90);
+});
+for (const [code, kind] of [['free_cap_reached', 'service'], ['org_spend_limit', 'input']]) test(`legacy exit-1 refusal ${code} is ${kind}`, () => {
+  const result = classify({ exitCode: 1, stdout: JSON.stringify({ schemaVersion: 1, error: { class: 'input_error', code, message: code } }) });
+  assert.equal(result.kind, kind);
+});
+test('runCli captures stderr timing without needing structured output', async () => {
+  const raw = await runCli({ command: [process.execPath, '-e', 'process.stderr.write("Too many requests. Try again in about 37 seconds.\\n"); process.exitCode=3;'], args: [], env: {}, cwd: '/tmp' });
+  assert.match(raw.stderr, /37 seconds/); assert.equal(classify(raw).retryable, false);
+});
+
+for (const raw of [
+  { exitCode: null, stdout: '', timedOut: true },
+  { exitCode: null, stdout: '', spawnError: 'ENOENT' },
+  { exitCode: 0, stdout: 'unreadable result' },
+  { exitCode: 3, stdout: 'unreadable service error' },
+]) test(`ambiguous failure cannot launch another analysis: ${JSON.stringify(raw)}`, () => {
+  assert.equal(classify(raw).retryable, false);
+});
+
+test('a failed result with an analysis id cannot launch another analysis', () => {
+  const result = classify({ exitCode: 3, stdout: JSON.stringify({ schemaVersion: 1, status: 'failed', checkId: 'already-spent-a-run', error: { class: 'service_error', code: 'unavailable', message: 'lost analysis' } }) });
+  assert.equal(result.retryable, false);
 });

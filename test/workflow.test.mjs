@@ -8,7 +8,7 @@ import { createFakeGitHub } from './helpers/fake-github.mjs';
 
 function workflow(source = 'README.md') {
   const readme = readFileSync(source, 'utf8');
-  return YAML.parse([...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map(m => m[1]).find(text => text.startsWith('name: Counterfact\non:')));
+  return YAML.parse([...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map(m => m[1]).find(text => /^name: Counterfact\n(?:run-name:|on:)/.test(text)));
 }
 function evaluate(expression, context) {
   return runInNewContext(expression.replace(/^\$\{\{\s*|\s*\}\}$/g, '').replaceAll('.pull-request', "['pull-request']"), context);
@@ -40,6 +40,9 @@ test('README uses a gate job before check concurrency with one Action step per j
   assert.deepEqual(Object.keys(wf.jobs).sort(), ['check', 'gate']);
   const { gate, check } = wf.jobs;
   assert.equal(gate.concurrency, undefined);
+  assert.deepEqual(gate.permissions, { contents: 'read', actions: 'read', issues: 'write', 'pull-requests': 'write', 'id-token': 'write' });
+  assert.equal(wf['run-name'], "Counterfact ${{ github.event_name }} ${{ github.event.issue.number || inputs.pull-request || 'daily' }} ${{ github.event.comment.id || inputs.capacity-request || 'manual' }}");
+  assert.deepEqual(check.permissions, { contents: 'read', actions: 'write', issues: 'write', 'pull-requests': 'write', 'id-token': 'write' });
   assert.equal(gate.if, "github.event_name != 'issue_comment' || contains(github.event.comment.body, '/counterfact')", 'a loose prefilter; the gate applies the exact-command rules');
   assert.equal(gate.steps.length, 1);
   assert.equal(gate.steps[0].uses, 'counterfact-labs/counterfact-action@v1');
@@ -132,4 +135,11 @@ test('setup-started curl comes after Before you start and before the first file'
 
 test('the approved workflow snapshot matches the README workflow', () => {
   assert.deepEqual(workflow('docs/action-strings.md'), workflow());
+});
+
+test('README dispatch declares the automatic retry inputs', () => {
+  const inputs = workflow().on.workflow_dispatch.inputs;
+  assert.equal(inputs['not-before'].required, false);
+  assert.equal(inputs['capacity-attempt'].required, false);
+  assert.equal(inputs['capacity-request'].required, false);
 });

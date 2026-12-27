@@ -36,21 +36,22 @@ export async function writeProposal(agent, index, dir, workspace = process.cwd()
   await writeFile(file, JSON.stringify({ agentName: agent.name, files }), { mode: 0o600 });
   return file;
 }
-/** @returns {Promise<{exitCode: number | null, stdout: string, timedOut: boolean, spawnError?: string}>} */
+/** @returns {Promise<{exitCode: number | null, stdout: string, stderr: string, timedOut: boolean, spawnError?: string}>} */
 export function runCli({ command, args, env, cwd, timeoutMs = 900_000, killGraceMs = 10_000, spawn = childSpawn }) {
   return new Promise(resolve => {
-    let stdout = '', timedOut = false, killTimer, timer, closed = false, closedCode = null;
+    let stdout = '', stderr = '', timedOut = false, killTimer, timer, closed = false, closedCode = null;
     const finish = (exitCode, error = undefined) => {
       closed = true; closedCode = exitCode; clearTimeout(timer);
       // A launcher can exit while its analysis child ignores SIGTERM.
       if (timedOut && killTimer) return;
-      resolve({ exitCode, stdout, timedOut, spawnError: error?.code ?? error?.name });
+      resolve({ exitCode, stdout, stderr, timedOut, spawnError: error?.code ?? error?.name });
     };
     let child;
     try {
-      child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'inherit'], shell: false, detached: process.platform !== 'win32' });
+      child = spawn(command[0], [...command.slice(1), ...args], { cwd, env: { ...env, CI: 'true' }, stdio: ['ignore', 'pipe', 'pipe'], shell: false, detached: process.platform !== 'win32' });
     } catch (error) { finish(null, error); return; }
     child.stdout.on('data', chunk => { stdout += chunk.toString(); });
+    child.stderr?.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-64_000); });
     child.once('error', error => finish(null, error));
     child.once('close', code => finish(code));
     const terminate = signal => {
@@ -86,10 +87,23 @@ function resultLine(stdout) {
   }
   return null;
 }
-export function classify({ exitCode, stdout, timedOut = false }) {
+export function classify({ exitCode, stdout, stderr = '', timedOut = false, spawnError = undefined }, { capacityWaiting = true } = {}) {
+  const service = (error = {}) => {
+    // CLI 0.4.16 exposes this duration in error.message and human stderr, not as a field.
+    const match = `${error.message ?? ''}\n${stderr}\n${stdout}`.match(/Try again in about (\d+) (second|minute|hour|day)s?\./i);
+    const seconds = typeof error.retryAfterSeconds === 'number' && Number.isFinite(error.retryAfterSeconds) && error.retryAfterSeconds >= 0
+      ? error.retryAfterSeconds : match ? Number(match[1]) * ({ second: 1, minute: 60, hour: 3600, day: 86400 }[match[2].toLowerCase()]) : undefined;
+    const resetsAt = typeof error.resetsAt === 'string' && Number.isFinite(Date.parse(error.resetsAt)) ? error.resetsAt : undefined;
+    return { kind: 'service', message: error.message ?? copy.unreadableOutput, retryable: true,
+      ...(['run_capacity_used', 'rate_limited', 'free_cap_reached'].includes(error.code) ? {} : { capacity: false }),
+      ...(typeof error.code === 'string' ? { code: error.code } : {}),
+      ...(seconds === undefined ? {} : { retryAfterSeconds: seconds }), ...(resetsAt ? { resetsAt } : {}),
+    };
+  };
   // A finished result that fails validation names the failing part, so the job log can say what to report.
-  const unreadable = (retryable = true, field = undefined) => ({ kind: 'service', message: copy.unreadableOutput, retryable, ...(field ? { unreadableField: field } : {}) });
-  if (timedOut) return { kind: 'service', message: copy.timedOut, retryable: true };
+  const unreadable = (retryable = !capacityWaiting, field = undefined) => ({ kind: 'service', message: copy.unreadableOutput, retryable, ...(field ? { unreadableField: field } : {}) });
+  if (timedOut) return { kind: 'service', code: 'timed_out', message: copy.timedOut, retryable: !capacityWaiting };
+  if (spawnError && capacityWaiting) return { kind: 'service', code: spawnError, message: copy.unreadableOutput, retryable: false };
   const json = resultLine(stdout);
   if (!json) return unreadable();
   const error = json.error;
@@ -108,6 +122,10 @@ export function classify({ exitCode, stdout, timedOut = false }) {
       ...(json.omittedFiles === undefined ? {} : { omittedFiles: json.omittedFiles }),
     } };
   }
-  if (error?.class === 'service_error' || exitCode === 3) return { kind: 'service', message: error?.message ?? copy.unreadableOutput, retryable: true };
-  return { kind: 'input', message: error?.message ?? copy.unreadableOutput };
+  if (!capacityWaiting) return error?.class === 'service_error' || exitCode === 3
+    ? { kind: 'service', message: error?.message ?? copy.unreadableOutput, retryable: true }
+    : { kind: 'input', message: error?.message ?? copy.unreadableOutput };
+  // An id proves an analysis started; a null id does not prove that it did not.
+  if (error?.class === 'service_error' || exitCode === 3 || error?.code === 'free_cap_reached') return { ...service(error), retryable: json.status === 'failed' && !json.checkId };
+  return { kind: 'input', message: error?.message ?? copy.unreadableOutput, ...(typeof error?.code === 'string' ? { code: error.code } : {}) };
 }

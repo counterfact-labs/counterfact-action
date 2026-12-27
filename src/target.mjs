@@ -26,6 +26,6 @@ export async function resolveTarget({ eventName, payload, defaultBranch, sha }, 
     number = payload.issue.number;
   } else return { mode: 'skip', notice: copy.unsupportedEvent(eventName) };
   const pull = await github.getPull(number);
-  if (!pull.open) return { mode: 'skip', notice: copy.prClosed(number) };
+  if (!pull.open) return { mode: 'skip', reason: 'closed', notice: copy.prClosed(number) };
   return { mode: 'pull_request', number, headSha: pull.headSha, skip: pull.fork ? 'fork' : null };
 }
