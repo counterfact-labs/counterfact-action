@@ -1,5 +1,54 @@
 import test from 'node:test';import assert from 'node:assert/strict';import { readFile } from 'node:fs/promises';
 import { cliArgs,writeProposal,runCli,classify,cliEnvironment,CLI_PACKAGE,CLI_VERSION } from '../src/cli.mjs';import { fakeOptions,fixture } from './helpers/cli.mjs';
+for (const fields of [
+  { analysisComplete: true, warnings: [] },
+  { analysisComplete: false, warnings: ['The structural pass failed; no structural proposals this time.'] },
+  { analysisComplete: false },
+  { analysisComplete: false, warnings: [], limitReached: true },
+  { analysisComplete: null, warnings: [] },
+  {},
+]) test(`classify preserves the CLI completeness contract: ${JSON.stringify(fields)}`, async () => {
+  const output = await fixture('daily-recorded-clean');
+  Object.assign(output.stdout, fields);
+  const outcome = classify({ ...output, stdout: JSON.stringify(output.stdout) });
+  assert.equal(outcome.kind, 'ok');
+  for (const key of ['analysisComplete', 'warnings', 'limitReached']) {
+    if (key in fields) assert.deepEqual(outcome.result[key], fields[key]);
+    else assert.ok(!(key in outcome.result));
+  }
+});
+
+for (const fields of [
+  { analysisComplete: 'false' }, { analysisComplete: 0 }, { analysisComplete: {} },
+  { analysisComplete: false, warnings: null }, { analysisComplete: false, warnings: 'failed' },
+  { analysisComplete: false, warnings: [5] },
+]) test(`malformed completeness fields are unreadable: ${JSON.stringify(fields)}`, async () => {
+  const output = await fixture('daily-recorded-clean');
+  Object.assign(output.stdout, fields);
+  assert.deepEqual(classify({ ...output, stdout: JSON.stringify(output.stdout) }), {
+    kind: 'service', cause: 'unreadable', message: "Counterfact's output could not be read.", retryable: false,
+    unreadableField: 'warnings' in fields ? 'warnings' : 'analysisComplete',
+  });
+});
+
+for (const name of ['out-of-runs', 'daily-run-limit', 'legacy-daily-limit', 'run-capacity', 'service-unavailable', 'service-unreachable', 'remote-required', 'input-empty-token']) {
+  for (const capacityWaiting of [true, false]) test(`${name}: completeness fields do not change failure classification, capacity waiting: ${capacityWaiting}`, async () => {
+    const output = await fixture(name);
+    const previous = classify({ ...output, stdout: JSON.stringify(output.stdout) }, { capacityWaiting });
+    for (const fields of [{ analysisComplete: false, warnings: [] }, { analysisComplete: null, warnings: ['A pass failed.'] }, { analysisComplete: 'invalid', warnings: null }]) {
+      Object.assign(output.stdout, fields);
+      assert.deepEqual(classify({ ...output, stdout: JSON.stringify(output.stdout) }, { capacityWaiting }), previous);
+    }
+  });
+}
+
+test('warnings without the completeness field leave older CLI behavior unchanged', async () => {
+  const output = await fixture('daily-recorded-clean');
+  const previous = classify({ ...output, stdout: JSON.stringify(output.stdout) });
+  output.stdout.warnings = { legacy: 'ignored' };
+  assert.deepEqual(classify({ ...output, stdout: JSON.stringify(output.stdout) }), previous);
+});
+
 for(const [mode,flag] of [[{baseline:'main'},'--baseline'],[{recordBaseline:'main'},'--record-baseline']])test(`args ${flag}`,()=>assert.deepEqual(cliArgs({workspace:'/w',proposalPath:'/p',mode}),['analyze','/w','--proposal','/p','--json',flag,'main']));
 test('writes the agent identity and relative paths to the proposal',async()=>{const o=await fakeOptions();const p=await writeProposal({name:'A',files:[{path:'a.md',role:'prompt'}]},0,o.cwd);assert.deepEqual(JSON.parse(await readFile(p,'utf8')),{agentName:'A',files:[{path:'a.md',role:'prompt'}]});});
 for(const [name,kind] of [['pr-new-and-fixed','ok'],['pr-no-baseline','ok'],['daily-recorded','ok'],['daily-superseded','ok'],['daily-unchanged','ok'],['out-of-runs','out_of_runs'],['daily-run-limit','out_of_runs'],['legacy-daily-limit','out_of_runs'],['run-capacity','service'],['service-unavailable','service'],['service-unreachable','service'],['garbage','service'],['done-without-ci','service'],['remote-required','input'],['input-empty-token','input']])test(`classifies ${name} as ${kind}`,async()=>assert.equal(classify(await runCli(await fakeOptions([name]))).kind,kind));
@@ -62,6 +111,17 @@ test('the CLI child environment is built explicitly and holds no GitHub or other
     PATH: '/usr/bin', HOME: '/home/runner', RUNNER_TEMP: '/tmp/runner', HTTPS_PROXY: 'http://proxy.example.test',
     CF_RELAY_URL: 'https://relay.example.test', COUNTERFACT_URL: 'https://console.example.test', COUNTERFACT_TOKEN: 'cfc1.secret',
   });
+});
+
+test('the completeness off switch reaches the CLI child and its legacy result stays clean', async () => {
+  const o = await fakeOptions(['pr-no-new']);
+  const raw = await runCli({ ...o, env: cliEnvironment({ ...o.env, CF_ANALYSIS_COMPLETENESS: '0' }) });
+  const logged = JSON.parse((await readFile(o.env.CF_FAKE_CLI_ARGV_LOG, 'utf8')).trim());
+  assert.ok(logged.envKeys.includes('CF_ANALYSIS_COMPLETENESS'));
+  assert.equal(cliEnvironment({ CF_ANALYSIS_COMPLETENESS: '0' }).CF_ANALYSIS_COMPLETENESS, '0');
+  const outcome = classify(raw);
+  assert.equal(outcome.kind, 'ok');
+  assert.ok(!('analysisComplete' in outcome.result));
 });
 
 test('runCli passes only the given environment, not the Action process environment', async () => {

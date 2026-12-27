@@ -135,6 +135,10 @@ export const copy = Object.freeze({
   fixedHeading: "**Fixed by this pull request**",
   // Approved (Spec sentences retain their approved wording).
   noNew: "No new problems found in the agent's files.",
+  // Approved Dec 27, 2026 (docs/action-strings.md, Analysis completeness).
+  analysisIncomplete: 'Analysis incomplete.',
+  // Approved Dec 27, 2026 (docs/action-strings.md, Analysis completeness).
+  analysisSpendingLimit: 'Some checks were skipped to keep this analysis within its spending limit.',
   // Approved (Spec sentences retain their approved wording).
   unavailable: failureMessage("Counterfact was unavailable; this pull request was not checked."),
   // Approved (Spec sentences retain their approved wording).
