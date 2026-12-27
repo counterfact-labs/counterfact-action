@@ -2,6 +2,8 @@ import { copy, failureMessage } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { httpsUrl } from './cli.mjs';
 export const MARKER = copy.marker;
+export const LATEST_START = '<!-- counterfact-action:latest -->';
+export const LATEST_END = '<!-- /counterfact-action:latest -->';
 export const MAX_BODY_CHARS = 60_000;
 export const codeText = text => String(text ?? '').replaceAll('`', "'").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replaceAll('@', '@\u2060');
 
@@ -149,6 +151,8 @@ export function renderNotChecked(outcome, prefix, legacy = false) {
 export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, hasResults = agents.some(agent => agent.outcome.kind === 'ok' || agent.outcome.kind === 'empty'), limit = MAX_BODY_CHARS }) {
   /** @type {string[]} */
   const parts = [MARKER, copy.title];
+  const capacity = agents.find(agent => agent.outcome.capacityNotice)?.outcome.capacityNotice;
+  if (capacity) parts.push(`${LATEST_START}\n${capacity}\n${LATEST_END}`);
   if (hasResults || !oncePerPeriod) parts.push(copy.checkedCommit(codeText(shortSha)));
   const refused = agents.filter(agent => agent.outcome.kind === 'out_of_runs');
   const linked = new Set();
@@ -159,7 +163,7 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     // Say why an agent was not checked, so a rejected token cannot leave the reply empty.
     if (outcome.kind === 'input') parts.push(failureMessage(copy.cliInputError(agent.name, outcome.message), toInertText));
     if (outcome.kind === 'empty') parts.push(copy.noFilesToCheck);
-    if (outcome.kind === 'service') parts.push(outcome.unreadableField ? copy.resultUnreadableComment : copy.unavailable);
+    if (outcome.kind === 'service' && !outcome.capacityNotice) parts.push(outcome.unreadableField ? copy.resultUnreadableComment : copy.unavailable);
     if (!oncePerPeriod && outcome.kind === 'out_of_runs') {
       const planUrl = linked.has(outcome.planUrl) ? null : outcome.planUrl;
       if (planUrl) linked.add(planUrl);
@@ -188,11 +192,12 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
 export function uncheckedNotice(agents) {
   const lines = [];
   for (const { name, outcome } of agents) {
-    if (outcome.kind === 'service') lines.push(outcome.unreadableField ? copy.resultUnreadable(name, outcome.unreadableField)
+    if (outcome.kind === 'service' && !outcome.capacityNotice) lines.push(outcome.unreadableField ? copy.resultUnreadable(name, outcome.unreadableField)
       : outcome.message === copy.runTimeLimit(name) ? outcome.message : copy.unavailableWarning(name, outcome.message));
     if (outcome.kind === 'input') lines.push(copy.cliInputError(name, outcome.message));
   }
-  const parts = lines.map(line => failureMessage(line, toInertText));
+  const capacity = agents.find(agent => agent.outcome.capacityNotice)?.outcome.capacityNotice;
+  const parts = [...(capacity ? [capacity] : []), ...lines.map(line => failureMessage(line, toInertText))];
   const refused = agents.find(agent => agent.outcome.kind === 'out_of_runs');
   if (refused) parts.push(renderNotChecked(refused.outcome, copy.requestedNotChecked));
   return parts.length ? [...parts, copy.lastCheckNote.trim()].join('\n\n') : null;

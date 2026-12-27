@@ -45,6 +45,7 @@ Add `.github/workflows/counterfact.yml`:
 
 ```yaml
 name: Counterfact
+run-name: Counterfact ${{ github.event_name }} ${{ github.event.issue.number || inputs.pull-request || 'daily' }} ${{ github.event.comment.id || inputs.capacity-request || 'manual' }}
 on:
   pull_request:
     types: [opened, reopened]
@@ -60,6 +61,15 @@ on:
       pull-request:
         description: Pull request number to check. Leave empty to check the default branch.
         required: false
+      not-before:
+        description: Automatic capacity retry time. Leave empty when starting a check by hand.
+        required: false
+      capacity-attempt:
+        description: Automatic capacity retry count. Leave empty when starting a check by hand.
+        required: false
+      capacity-request:
+        description: Automatic capacity request identity. Leave empty when starting a check by hand.
+        required: false
 permissions:
   contents: read
   issues: write
@@ -67,8 +77,15 @@ permissions:
   id-token: write
 jobs:
   gate:
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+      id-token: write
     if: github.event_name != 'issue_comment' || contains(github.event.comment.body, '/counterfact')
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     outputs:
       allowed: ${{ steps.request.outputs.allowed }}
       kind: ${{ steps.request.outputs.kind }}
@@ -79,6 +96,12 @@ jobs:
         with:
           mode: gate
   check:
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+      pull-requests: write
+      id-token: write
     needs: gate
     if: needs.gate.outputs.allowed == 'true'
     concurrency:
@@ -102,7 +125,7 @@ Keep both jobs, and do not add a checkout step. The gate job accepts or rejects 
 
 The workflow starts at 10:23 UTC each day and asks Counterfact to check every agent in `counterfact.yml` on the default branch. Counterfact first compares each agent's files with its last recorded check, and an agent whose files have not changed uses no run. With the GitHub identity token, one check uses one run, however many agents it analyzes. With a saved CI token, each analysis uses one run. A check where no agent changed uses no run. When no runs are left, the remaining agents wait for a later daily check.
 
-The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or no runs are left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below. If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period. Removing an agent from `counterfact.yml` removes its section.
+The issue lists the latest recorded findings for each agent, in the order of `counterfact.yml`. When Counterfact is unavailable or no runs are left, the issue keeps the previous findings and adds a line that says why. The line goes away after the next daily check that succeeds. If two daily checks finish out of order, the issue keeps the findings of the check that started later. When a daily check finds nothing, Counterfact opens no issue; if the issue is open, Counterfact updates it to show no findings and closes it. Counterfact reopens an issue it closed this way when new findings appear. An issue someone else closed stays closed and keeps being updated, except for the allowance notice described below and the first findings after a capacity-only notice. A capacity wait can open an issue without findings; dismissing that notice does not hide the first findings. If the issue is deleted, Counterfact creates a new one on the next daily check that finds problems or first reports an exhausted allowance for the period, or when a capacity wait needs a notice. Removing an agent from `counterfact.yml` removes its section.
 
 When the runs for the month or billing period are used up, Counterfact posts one notice in this issue with the server's explanation and the reset time in Pacific time, when the server supplies it. It opens or reopens the issue for the first refusal in each period, even without findings. Later refusals and outages in the same period keep the notice in place while allowing agent sections to update. A successful daily check clears the notice. Closing the issue silences allowance notices until the next period. If Counterfact opened or reopened the issue only for an allowance notice, the first new findings reopen it. A daily-limit refusal adds a notice to an open issue at most once per Pacific day and opens no issue. Hidden markers in the issue body remember reported periods without extra storage. Old daily markers are removed. If no reset time is available, notices use the Pacific month, or the Pacific day for a daily limit.
 
@@ -110,13 +133,13 @@ When the runs for the month or billing period are used up, Counterfact posts one
 
 To request a check, someone with admin, maintain, or write access comments `/counterfact` on the pull request, with the command alone on the first line; other lines can follow. Someone with that access can also start the workflow by hand with the pull request number. Counterfact ignores requests from people without write access and does not reply to them.
 
-Counterfact checks only the agents whose files the pull request changes, and it checks draft pull requests too. It skips closed pull requests and pull requests from forks, and on a fork's pull request it posts a comment saying that forks are not checked yet. A newer accepted request on the same pull request cancels a queued or running check. Pushing new commits does not start another check.
+Counterfact checks only the agents whose files the pull request changes, and it checks draft pull requests too. It skips closed pull requests and pull requests from forks, and on a fork's pull request it posts a comment saying that forks are not checked yet. A newer accepted request on the same pull request cancels a queued or running check. The workflow run name records each request. After waiting, an automatic retry reads the workflow history and skips the check if a newer request has an accepted check job, even if that check has finished. A newer request whose gate is still pending also stops the older retry. Rejected requests with a skipped check job and daily dispatches do not stop it. Temporary pull request and history lookup failures get up to three attempts. Manually rerunning a PR workflow stops its automatic retry chain to avoid repeating an analysis. It also skips a pull request that closes or changes commit during the wait. A stopped retry replaces its earlier automatic-start promise in the same comment, preserving earlier findings and saying why the retry stopped. This also applies when sign-in, CLI installation, or an unexpected error ends the retry. A request marker keeps an older retry from changing a newer request's reply. Pushing new commits does not start another check.
 
 Requests from people without write access, comments from bots, and rejected commands cannot cancel an accepted check. Daily checks share one concurrency group, so a daily check waits for a running one to finish instead of overlapping or cancelling it. When several daily checks wait, GitHub keeps only the newest. The gate job posts the fork reply without entering the check job's concurrency group.
 
 The comment names the checked commit and compares its findings with the default branch's recorded check. When the default branch has no recorded check, the comment lists every finding. When the default branch changed the agent's files after its recorded check, the comment says that the comparison uses the older check. The comment includes finding titles, paths, and explanations, and it does not link to results in the console.
 
-If a requested check is refused because no runs are left, Counterfact replies once per pull request per period with the reason and reset time. Fully refused requests in that period leave the reply alone, including after new commits. If some agents were checked, Counterfact updates the same reply with their results, names any refused agents, and keeps the allowance reason and reset sentence. Hidden markers in the comment body preserve that history when a later check updates the reply. When a request checks nothing, because Counterfact was unavailable, the CLI reported an error, or no runs were left, a reply that already shows results keeps them and names the reason above them, followed by "The findings below are from the last check that ran."
+If a requested check is refused because no runs are left, Counterfact replies once per pull request per period with the reason and reset time. Fully refused requests in that period leave the reply alone, including after new commits. A waiting notice is replaced if its automatic retry reaches an allowance already reported in that period. If some agents were checked, Counterfact updates the same reply with their results, names any refused agents, and keeps the allowance reason and reset sentence. Hidden markers in the comment body preserve that history when a later check updates the reply. When a request checks nothing, because Counterfact was unavailable, the CLI reported an error, or no runs were left, a reply that already shows results keeps them and names the reason above them, followed by "The findings below are from the last check that ran."
 
 To restore the previous refusal behavior, set `CF_ACTION_RUNOUT_ONCE: 'false'` in the check job's `env`. Refusals then use the previous wording, update the existing reply on every request, and open or reopen daily issues only for findings. Remove the setting to enable once-per-period notices again. This setting is not passed to the CLI.
 
@@ -134,11 +157,25 @@ To restore the previous refusal behavior, set `CF_ACTION_RUNOUT_ONCE: 'false'` i
 | `kind` | The request kind: `daily`, `pull_request`, or `skip`. An invalid request, such as a `pull-request` input that is not a number, fails the gate step with an error instead. |
 | `pull-request` | The accepted pull request number, or an empty string. |
 
-The Action uses the workflow's own token, `github.token`, which needs `contents: read`, `issues: write`, and `pull-requests: write`.
+The Action uses the workflow's own token, `github.token`, which needs `contents: read`, `issues: write`, and `pull-requests: write`. Automatic capacity retries also need `actions: write` on the check job, `actions: read` on the gate job, the `run-name`, and the three capacity retry inputs in the workflow above. Existing workflows keep running without them; when dispatch is denied, the reply explains the missing permission.
 
 The check job fails, with an error that says how to fix the problem, when `counterfact.yml` is missing or invalid, the token is missing or rejected, the pull request number is invalid, the CLI reports an input error, or the workflow cannot write the comment or issue. When the token is rejected or the CLI reports an input error on a requested pull request check, the comment also names the agent that was not checked and gives the error. When `counterfact.yml` is missing or invalid on a requested pull request check, the comment gives the same error after "This check didn't run:", above any earlier results it keeps. With `fail-on-new: 'true'`, the check job also fails when a requested pull request check reports new findings. The `fail-on-new` setting does not create a required status check on the pull request commit. Daily checks ignore `fail-on-new`, and when the default branch has no recorded check, no finding counts as new.
 
-When Counterfact is unavailable, the Action retries each agent for up to 5 minutes, then reports a warning and lets the job succeed, so a Counterfact outage never fails a pull request check. When an analysis finishes but the Action cannot read its result, the Action does not retry, since the analysis used a run. It reports a warning that names the part of the result it could not read, the reply says the same, and the job succeeds. Each agent's check stops after 15 minutes. The Action starts no new agent after 25 minutes, which leaves time to post results before the job's 30-minute timeout, and the remaining agents wait for the next check.
+When Counterfact refuses an analysis before it starts because of capacity, the check waits and starts automatically when a retry succeeds. Sign-in responses with HTTP 429 or 503 and CLI refusals with `run_capacity_used`, `rate_limited`, or the legacy global `free_cap_reached` code share the same waiting policy and job budget. Generic exit-3 service errors, including `unavailable`, `console_unavailable`, and `console_unreachable`, retain the previous five-minute retry policy. They do not dispatch another workflow: the pinned CLI supplies a null analysis id until results are saved, so null does not prove that no analysis started. If a later attempt reports explicit capacity, its retry timing is honored, while the earlier uncertainty still prevents automatic dispatch. The Action uses server retry timing for capacity waits when available, bounded to 5 seconds through 5 minutes. Otherwise it waits about 15 seconds, doubles the wait up to 2 minutes, and adds jitter. Every capacity wait appears in the job log and step summary. When an analysis finishes but the Action cannot read its result, the Action does not retry, since the analysis used a run. It reports a warning that names the part of the result it could not read, the reply says the same, and the job succeeds. Each agent's check stops after 15 minutes. The check keeps its 25-minute deadline and reserves the final minute for reporting. Analysis attempts also stop before that reporting margin. Timeouts, a CLI that cannot start, and unreadable output never dispatch another analysis. A structured service failure with an analysis id is also never retried. Failed attempts log their sanitized code and reason, together with redacted stderr. This leaves time to post results before the job's 30-minute timeout.
+
+If capacity is still unavailable when the budget ends, the Action dispatches this same workflow with the same inputs, including the requested pull request number or an empty number for a daily check. The next run waits until its `not-before` timestamp before checkout and before entering check concurrency. The delay is at least 15 minutes; a known capacity reset or Retry-After less than 6 hours away can extend it, up to a maximum delay of 5.5 hours. A reset beyond the current budget skips waiting inside the current check. Each dispatch advances `capacity-attempt`, and a chain stops after 8 dispatches across all dates. The `capacity-request` input preserves the original PR request and commit across retries. Later attempts edit the same pull request comment or daily issue. After any completed or ambiguous analysis, the Action stops automatic dispatches so completed agents are not analyzed again. The remaining capacity notice explains this. Without dispatch permission, a daily check reports its next daily attempt; a PR reply explains how to enable retries and request that PR check again. Workflows with the new permission also need the three capacity dispatch inputs and the request-aware `run-name`; older workflows get a setup explanation.
+
+GitHub's dispatch API has no delayed-start option. The portable workflow above waits on the gate runner, so that delay uses runner minutes. The gate has a separate 360-minute timeout for reset delays; the check retains its 30-minute timeout and 25-minute internal deadline. Queue time reduces the remaining gate wait. For a delay without billable runner time, a repository administrator can create an environment named `counterfact-capacity-retry` with a 15-minute wait timer and no required reviewers, then add this setting to the gate job:
+
+```yaml
+environment: ${{ github.event.inputs.not-before && 'counterfact-capacity-retry' || 'counterfact-check' }}
+```
+
+Leave `counterfact-check` without protection rules. Environment wait timers depend on the repository's GitHub plan and visibility. The gate still checks the timestamp, so it sleeps only for any remainder after the environment timer or queue delay. A reset delay longer than the environment timer uses runner minutes for that remainder. No external scheduler, extra secret, or environment administration permission is required by the portable workflow.
+
+Set `CF_ACTION_CAPACITY_WAIT: 'false'` in the workflow's `env` so it applies to both jobs to disable capacity waiting. Sign-in then makes one attempt, service failures use the previous five-minute retry policy, and the Action neither dispatches nor waits for capacity in the gate. This restores retries for spawn failures, missing JSON output, timeouts, and service errors with an analysis id. The legacy `free_cap_reached` refusal fails the job, and analysis can use the full 25-minute deadline. Retry waits end at that deadline, and service failures after it report the time limit. Already queued automatic retries are skipped and their comment promises are replaced. Failed analysis attempts still log their sanitized code and reason. CLI stderr is logged line by line after each attempt exits, including when this switch is off. This switch is independent of `CF_ACTION_RUNOUT_ONCE`; set both to `'false'` to restore the previous allowance and outage output apart from this logging and the comment cleanup described below. Neither setting is passed to the CLI.
+
+A newly accepted pull request check looks up the previous reply before sign-in and replaces an older retry's automatic-start promise, including when capacity waiting is disabled. A 403 response from that lookup or update fails the job before analysis. If Node setup, dependency installation, or checkout fails before the Action's check code starts, it cannot update an earlier retry promise in the pull request comment. The failed workflow run records that the retry stopped. No further retry is scheduled by that failed run.
 
 When no runs are left, the Action does not retry. It reports the reason as a warning, including the reset sentence when supplied by the server, and the job succeeds. Unexpected errors in the Action also report a warning and let the job succeed.
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runGate } from './helpers/gate.mjs';
 import { createFakeGitHub } from './helpers/fake-github.mjs';
 import { copy } from '../src/copy.mjs';
+import { waitingComment } from './helpers/capacity.mjs';
 
 for (const [fixture, kind, number] of [
   ['schedule', 'daily', ''], ['dispatch-daily', 'daily', ''],
@@ -128,4 +129,268 @@ test('invalid mode fails before checking permissions', async t => {
   assert.equal(output.allowed, 'false');
   assert.deepEqual(github.calls, []);
   assert.deepEqual(messages, [['error', 'The mode input must be check or gate.']]);
+});
+
+for (const mode of ['gate', 'check']) test(`${mode}: automatic dispatch waits until not-before before checkout or check concurrency`, async t => {
+  let time = Date.parse('2026-12-26T20:00:00Z'); const sleeps = [];
+  const { output, github } = await runGate(t, { fixture: 'dispatch-pr', mode,
+    payload: { repository: { default_branch: 'main' }, inputs: { 'pull-request': '7', 'not-before': '2026-12-26T20:15:00Z', 'capacity-attempt': '1' } },
+    now: () => time, sleep: async n => { sleeps.push(n); time += n; },
+  });
+  assert.equal(time, Date.parse('2026-12-26T20:15:00Z')); assert.ok(sleeps.every(n => n <= 60000));
+  assert.equal(output.allowed, 'true'); assert.equal(output.checkout, mode === 'check' ? 'true' : 'false');
+  assert.ok(github.calls.some(c => c.method === 'getPull'));
+});
+test('queue or environment delay already past not-before needs no runner sleep', async t => {
+  const sleeps = [];
+  const { output } = await runGate(t, { fixture: 'dispatch-daily',
+    payload: { repository: { default_branch: 'main' }, inputs: { 'not-before': '2026-12-26T20:15:00Z', 'capacity-attempt': '1' } },
+    now: () => Date.parse('2026-12-26T20:16:00Z'), sleep: async n => sleeps.push(n),
+  });
+  assert.equal(output.allowed, 'true'); assert.deepEqual(sleeps, []);
+});
+for (const inputs of [
+  { 'not-before': 'bad' }, { 'capacity-attempt': '-1' }, { 'capacity-attempt': '9' },
+  { 'not-before': '2026-12-27T20:15:00Z', 'capacity-attempt': '1' },
+]) test(`invalid retry dispatch inputs cannot wait or enter concurrency: ${JSON.stringify(inputs)}`, async t => {
+  const sleeps = [];
+  const { output, status } = await runGate(t, { fixture: 'dispatch-daily', payload: { repository: { default_branch: 'main' }, inputs }, now: () => Date.parse('2026-12-26T20:00:00Z'), sleep: async n => sleeps.push(n) });
+  assert.equal(status, 1); assert.equal(output.allowed, 'false'); assert.deepEqual(sleeps, []);
+});
+test('a fork retry is rejected before spending runner time waiting', async t => {
+  const sleeps = [];
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github: createFakeGitHub({ pull: { number: 7, open: true, fork: true, headSha: 'abc' } }),
+    payload: { repository: { default_branch: 'main' }, inputs: { 'pull-request': '7', 'not-before': '2026-12-26T20:15:00Z', 'capacity-attempt': '1' } }, now: () => Date.parse('2026-12-26T20:00:00Z'), sleep: async n => sleeps.push(n),
+  });
+  assert.equal(output.allowed, 'false'); assert.deepEqual(sleeps, []);
+});
+
+test('manual dispatch with null inputs still accepts a daily check', async t => {
+  const { output, status } = await runGate(t, { fixture: 'dispatch-daily', payload: { repository: { default_branch: 'main' }, inputs: null } });
+  assert.equal(status, 0); assert.equal(output.allowed, 'true'); assert.equal(output.kind, 'daily');
+});
+for (const mode of ['gate', 'check']) test(`${mode}: capacity off switch skips delayed retries without sleeping`, async t => {
+  const sleeps = []; let time = Date.parse('2026-12-26T20:00:00Z');
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', mode, env: { CF_ACTION_CAPACITY_WAIT: 'false' },
+    payload: { repository: { default_branch: 'main' }, inputs: { 'pull-request': '7', 'not-before': '2026-12-26T20:15:00Z', 'capacity-attempt': '1' } },
+    now: () => time, sleep: async n => { time += n; sleeps.push(n); },
+  });
+  assert.equal(output.allowed, 'false'); assert.deepEqual(sleeps, []);
+});
+for (const change of ['closed', 'head']) test(`PR ${change} during the gate wait skips checkout`, async t => {
+  const pull = { number: 7, open: true, headSha: 'abc123456789', fork: false };
+  const github = createFakeGitHub({ pull }); let time = Date.parse('2026-12-26T20:00:00Z');
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github,
+    payload: { repository: { default_branch: 'main' }, inputs: { 'pull-request': '7', 'not-before': '2026-12-26T20:15:00Z', 'capacity-attempt': '1' } },
+    now: () => time, sleep: async n => { time += n; if (change === 'closed') pull.open = false; else pull.headSha = 'new-sha'; },
+  });
+  assert.equal(output.allowed, 'false'); assert.equal(output.checkout, 'false');
+});
+
+const requestEnv = { GITHUB_RUN_ID: '1100', GITHUB_WORKFLOW_REF: 'owner/repo/.github/workflows/counterfact.yml@refs/heads/main' };
+function requestHistory() {
+  const github = createFakeGitHub();
+  const runs = [{ id: 1000, number: 10, title: 'Counterfact issue_comment 7 100', event: 'issue_comment', createdAt: '2026-12-26T19:00:00Z' }];
+  const jobs = new Map();
+  github.getWorkflowRun = async id => runs.find(run => String(run.id) === String(id));
+  github.listWorkflowRuns = async () => runs;
+  github.listWorkflowRunJobs = async id => jobs.get(id) ?? [];
+  return { github, runs, jobs };
+}
+const retryPayload = { repository: { default_branch: 'main' }, inputs: { 'pull-request': '7', 'not-before': '2026-12-26T20:15:00Z', 'capacity-attempt': '1', 'capacity-request': '1000:abc123456789' } };
+for (const newer of ['running', 'finished', 'manual', 'pending']) test(`delayed retry cannot supersede a newer ${newer} PR request`, async t => {
+  const { github, runs, jobs } = requestHistory(); let time = Date.parse('2026-12-26T20:00:00Z');
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload,
+    now: () => time, sleep: async n => {
+      time += n;
+      if (runs.length === 1) {
+        runs.push({ id: 1200, number: 12, title: newer === 'manual' ? 'Counterfact workflow_dispatch 7 manual' : 'Counterfact issue_comment 7 102', event: newer === 'manual' ? 'workflow_dispatch' : 'issue_comment' });
+        if (newer !== 'pending') jobs.set(1200, [{ name: 'check', conclusion: newer === 'finished' ? 'success' : null }]);
+      }
+    },
+  });
+  assert.equal(output.allowed, 'false'); assert.equal(output.checkout, 'false'); assert.equal(github.comments.length, 0);
+});
+for (const newer of ['none', 'rejected', 'other PR', 'automatic retry', 'manual daily', 'automatic daily']) test(`an unchanged delayed PR retry ignores ${newer} requests`, async t => {
+  const { github, runs, jobs } = requestHistory();
+  if (newer !== 'none') {
+    const title = newer === 'manual daily' || newer === 'automatic daily' ? 'Counterfact workflow_dispatch daily manual' : newer === 'other PR' ? 'Counterfact issue_comment 8 102' : newer === 'automatic retry' ? 'Counterfact workflow_dispatch 7 1000:abc123456789' : 'Counterfact issue_comment 7 102';
+    runs.push({ id: 1200, number: 12, title, event: newer.includes('daily') || newer === 'automatic retry' ? 'workflow_dispatch' : 'issue_comment' });
+    jobs.set(1200, [{ name: 'check', conclusion: 'skipped' }]);
+  }
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'true'); assert.equal(github.comments.length, 0);
+});
+test('overlapping gates cannot replace the history of a newer accepted request', async t => {
+  const { github, runs, jobs } = requestHistory();
+  const gates = [10, 12].map(number => runGate(t, { github, env: { ...requestEnv, GITHUB_RUN_ID: String(number * 100) } }));
+  runs.push({ id: 1200, number: 12, title: 'Counterfact issue_comment 7 102', event: 'issue_comment' });
+  jobs.set(1200, [{ name: 'check', conclusion: 'success' }]);
+  assert.ok((await Promise.all(gates)).every(result => result.output.allowed === 'true'));
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'false'); assert.equal(github.comments.length, 0);
+});
+for (const changed of ['head before wait', 'missing identity', 'unknown run title', 'unavailable history']) test(`a retry fails closed with ${changed}`, async t => {
+  const { github, runs } = requestHistory(); const payload = structuredClone(retryPayload);
+  if (changed === 'head before wait') payload.inputs['capacity-request'] = '1000:old-sha';
+  if (changed === 'missing identity') delete payload.inputs['capacity-request'];
+  if (changed === 'unknown run title') runs.push({ id: 1200, number: 12, title: 'Counterfact', event: 'workflow_dispatch' });
+  if (changed === 'unavailable history') github.listWorkflowRuns = async () => { throw Error('offline'); };
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload, now: () => Date.parse('2026-12-26T20:16:00Z'), sleep: async () => {} });
+  assert.equal(output.allowed, 'false'); assert.equal(output.checkout, 'false');
+});
+
+for (const method of ['getWorkflowRun', 'listWorkflowRuns', 'listWorkflowRunJobs']) test(`a temporary ${method} failure does not cancel the waiting PR retry`, async t => {
+  const { github, runs, jobs } = requestHistory();
+  runs.push({ id: 1200, number: 12, title: 'Counterfact issue_comment 7 102', event: 'issue_comment' });
+  jobs.set(1200, [{ name: 'check', conclusion: 'skipped' }]);
+  const read = github[method]; let attempts = 0; const sleeps = [];
+  github[method] = async (...args) => {
+    if (++attempts === 1) throw Object.assign(Error('temporarily unavailable'), { status: 503 });
+    return read(...args);
+  };
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload,
+    now: () => Date.parse('2026-12-26T20:16:00Z'), sleep: async n => sleeps.push(n),
+  });
+  assert.equal(output.allowed, 'true');
+  assert.equal(attempts, 2);
+  assert.deepEqual(sleeps, [1000]);
+});
+
+for (const mode of ['gate', 'check']) for (const change of ['head before wait', 'head during wait', 'closed during wait', 'history unavailable', 'history forbidden']) test(`${mode}, ${change}: the stopped retry replaces its promise in the existing PR comment`, async t => {
+  const { github } = requestHistory();
+  github.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  const pull = { number: 7, open: true, headSha: change === 'head before wait' ? 'new-sha' : 'abc123456789', fork: false };
+  github.getPull = async () => pull;
+  let attempts = 0;
+  if (change.startsWith('history')) github.listWorkflowRuns = async () => {
+    attempts++; throw Object.assign(Error('offline'), { status: change === 'history forbidden' ? 403 : 503 });
+  };
+  let time = Date.parse('2026-12-26T20:00:00Z');
+  const { output, messages } = await runGate(t, { fixture: 'dispatch-pr', github, mode, env: requestEnv, payload: retryPayload,
+    now: () => time, sleep: async n => { time += n; if (change === 'head during wait') pull.headSha = 'new-sha'; if (change === 'closed during wait') pull.open = false; },
+  });
+  assert.equal(output.allowed, 'false');
+  assert.equal(github.comments.length, 1);
+  const body = github.comments[0].body;
+  assert.doesNotMatch(body, /will start automatically/);
+  assert.match(body, /Earlier findings stay visible/);
+  assert.equal(body.split('The findings below are from the last check that ran.').length - 1, 1);
+  assert.match(body, change.startsWith('head') ? /retry stopped because the pull request changed commits/ : change.startsWith('history') ? /retry stopped because GitHub's workflow history could not be verified/ : /Pull request 7 is closed/);
+  if (change === 'closed during wait') assert.equal(messages.filter(([kind, message]) => kind === 'notice' && message.includes('is closed')).length, 1);
+  if (change.startsWith('history')) assert.equal(attempts, change === 'history forbidden' ? 1 : 3);
+});
+
+test('a stopped old retry cannot replace a newer request comment', async t => {
+  const { github } = requestHistory();
+  const body = waitingComment('1200:abc123456789');
+  github.comments.push({ id: 7, userType: 'Bot', body });
+  github.getPull = async () => ({ number: 7, open: true, headSha: 'new-sha', fork: false });
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'false');
+  assert.equal(github.comments[0].body, body);
+});
+
+test('a newer accepted request stays superseding after a rejected rerun', async t => {
+  const { github, runs, jobs } = requestHistory();
+  runs.push({ id: 1200, number: 12, title: 'Counterfact issue_comment 7 102', event: 'issue_comment' });
+  jobs.set(1200, [{ name: 'check', conclusion: 'skipped' }, { name: 'check', conclusion: 'success' }]);
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'false');
+});
+test('truncated workflow history cannot authorize an old retry', async t => {
+  const { github } = requestHistory(); github.listWorkflowRuns = async () => [];
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'false');
+});
+
+for (const rerun of ['origin', 'automatic retry']) test(`a manual rerun of the ${rerun} stops its queued PR retry`, async t => {
+  const { github, runs } = requestHistory();
+  if (rerun === 'origin') runs[0].attempt = 2;
+  else runs.push({ id: 1050, number: 11, title: 'Counterfact workflow_dispatch 7 1000:abc123456789', event: 'workflow_dispatch', attempt: 2 });
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'false'); assert.equal(output.checkout, 'false');
+});
+
+for (const mode of ['gate', 'check']) for (const lookup of ['first', 'after wait']) for (const status of [503, undefined]) test(`${mode}: retries a temporary ${lookup} PR lookup failure (${status ?? 'network'})`, async t => {
+  const { github } = requestHistory();
+  const body = waitingComment('1000:abc123456789');
+  github.comments.push({ id: 7, userType: 'Bot', body });
+  const getPull = github.getPull; let attempts = 0; const sleeps = [];
+  github.getPull = async (...args) => {
+    if (++attempts === (lookup === 'first' ? 1 : 2)) throw Object.assign(Error('offline'), { status });
+    return getPull(...args);
+  };
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', mode, github, env: requestEnv, payload: retryPayload,
+    now: () => Date.parse('2026-12-26T20:16:00Z'), sleep: async n => sleeps.push(n),
+  });
+  assert.equal(output.allowed, 'true');
+  assert.equal(attempts, 3);
+  assert.deepEqual(sleeps, [1000]);
+  assert.equal(github.comments[0].body, body);
+});
+
+for (const mode of ['gate', 'check']) for (const status of [403, 503]) test(`${mode}: a failed first PR lookup clears the retry promise (${status})`, async t => {
+  const { github } = requestHistory();
+  github.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  let attempts = 0;
+  github.getPull = async () => { attempts++; throw Object.assign(Error('offline'), { status }); };
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', mode, github, env: requestEnv, payload: retryPayload,
+    now: () => Date.parse('2026-12-26T20:16:00Z'), sleep: async () => {},
+  });
+  assert.equal(output.allowed, 'false');
+  assert.equal(attempts, status === 403 ? 1 : 3);
+  assert.equal(github.comments.length, 1);
+  assert.doesNotMatch(github.comments[0].body, /will start automatically|capacity-request:/);
+  assert.match(github.comments[0].body, /GitHub could not load the pull request/);
+  assert.match(github.comments[0].body, /No further retry is scheduled for this request/);
+  assert.match(github.comments[0].body, /Earlier findings stay visible/);
+});
+
+for (const mode of ['gate', 'check']) test(`${mode}: disabling capacity waiting clears a queued PR retry promise`, async t => {
+  const { github } = requestHistory(); const sleeps = [];
+  github.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', mode, github, env: { ...requestEnv, CF_ACTION_CAPACITY_WAIT: 'false' }, payload: retryPayload,
+    now: () => Date.parse('2026-12-26T20:00:00Z'), sleep: async n => sleeps.push(n),
+  });
+  assert.equal(output.allowed, 'false');
+  assert.deepEqual(sleeps, []);
+  assert.doesNotMatch(github.comments[0].body, /will start automatically|capacity-request:/);
+  assert.match(github.comments[0].body, /capacity waiting was disabled/);
+  assert.match(github.comments[0].body, /Earlier findings stay visible/);
+});
+
+for (const newer of ['running', 'finished', 'manual', 'pending']) test(`a newer ${newer} request replaces the old promise without claiming a history failure`, async t => {
+  const { github, runs, jobs } = requestHistory();
+  github.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  runs.push({ id: 1200, number: 12, title: newer === 'manual' ? 'Counterfact workflow_dispatch 7 manual' : 'Counterfact issue_comment 7 102', event: newer === 'manual' ? 'workflow_dispatch' : 'issue_comment' });
+  if (newer !== 'pending') jobs.set(1200, [{ name: 'check', conclusion: newer === 'finished' ? 'success' : null }]);
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'false');
+  assert.equal(github.comments.length, 1);
+  assert.doesNotMatch(github.comments[0].body, /history could not be verified|will start automatically|capacity-request:/);
+  assert.match(github.comments[0].body, /A newer request replaced this automatic retry/);
+  assert.match(github.comments[0].body, /Earlier findings stay visible/);
+});
+
+for (const number of ['#12', 'oops', '0', '12345678901', ' 7', '7 ', '7 extra']) test(`an invalid manual PR target ${JSON.stringify(number)} does not supersede a waiting retry`, async t => {
+  const { github, runs } = requestHistory();
+  runs.push({ id: 1200, number: 12, title: `Counterfact workflow_dispatch ${number} manual`, event: 'workflow_dispatch' });
+  const { output } = await runGate(t, { fixture: 'dispatch-pr', github, env: requestEnv, payload: retryPayload, now: () => Date.parse('2026-12-26T20:16:00Z') });
+  assert.equal(output.allowed, 'true');
+});
+
+for (const mode of ['gate', 'check']) test(`${mode}: invalid retry inputs replace the waiting promise`, async t => {
+  const { github } = requestHistory(); const sleeps = [];
+  github.comments.push({ id: 7, userType: 'Bot', body: waitingComment('1000:abc123456789') });
+  const payload = structuredClone(retryPayload); payload.inputs['not-before'] = 'invalid';
+  const { status, output } = await runGate(t, { fixture: 'dispatch-pr', mode, github, env: requestEnv, payload,
+    now: () => Date.parse('2026-12-26T20:00:00Z'), sleep: async n => sleeps.push(n),
+  });
+  assert.equal(status, 1);
+  assert.equal(output.allowed, 'false');
+  assert.deepEqual(sleeps, []);
+  assert.doesNotMatch(github.comments[0].body, /will start automatically|capacity-request:/);
+  assert.match(github.comments[0].body, /retry inputs were invalid/);
+  assert.match(github.comments[0].body, /Earlier findings stay visible/);
 });

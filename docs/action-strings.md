@@ -156,16 +156,16 @@ The December 26 setup reporting additions match the setup brief. Their user-visi
 | R8 | First recorded check; each agent's first check uses one run (F5) | Approved |
 | R9 | Two-job workflow and checkout instructions | Approved |
 | R10 | Daily checks and runs used | Approved |
-| R11 | Issue updates | Approved |
+| R11 | Issue updates | Proposed |
 | R12 | Command alone on the first line and request permissions | Approved |
-| R13 | Changed agents, drafts, closed pull requests, forks, and new requests | Approved |
+| R13 | Changed agents, drafts, closed pull requests, forks, and new requests | Proposed |
 | R14 | Gate and concurrency behavior | Approved |
 | R15 | Recorded comparison and finding text | Approved |
 | R16 | Input table (A3 to A5) | Approved |
 | R17 | Output table (A6 to A8) | Approved |
-| R18 | Workflow token permissions | Approved |
+| R18 | Workflow token permissions | Proposed |
 | R19 | Errors and fail-on-new | Approved |
-| R20 | Service failures, timeouts, and out-of-runs outcomes (two paragraphs) | Approved |
+| R20 | Service failures, timeouts, and out-of-runs outcomes (two paragraphs) | Proposed |
 | R21 | Development commands and fixture-only tests | Approved |
 | R22 | MIT license sentence (F3) | Approved |
 | R23 | Setup reporting: `First, run:` and the exact curl command in the README snapshot below | Proposed; awaiting Arya's explicit approval |
@@ -240,7 +240,7 @@ Counterfact keeps the default branch's latest findings in one issue titled **Cou
 
 ## Setup
 
-First, run:
+First, run this command. It tells Counterfact that setup has started, so we can help if it doesn't finish. It sends the repository name and your GitHub username.
 
 ```sh
 curl -fsS -X POST https://app.counterfactlabs.com/api/ci/setup-started \
@@ -271,6 +271,7 @@ Add `.github/workflows/counterfact.yml`:
 
 ```yaml
 name: Counterfact
+run-name: Counterfact ${{ github.event_name }} ${{ github.event.issue.number || inputs.pull-request || 'daily' }} ${{ github.event.comment.id || inputs.capacity-request || 'manual' }}
 on:
   pull_request:
     types: [opened, reopened]
@@ -286,6 +287,15 @@ on:
       pull-request:
         description: Pull request number to check. Leave empty to check the default branch.
         required: false
+      not-before:
+        description: Automatic capacity retry time. Leave empty when starting a check by hand.
+        required: false
+      capacity-attempt:
+        description: Automatic capacity retry count. Leave empty when starting a check by hand.
+        required: false
+      capacity-request:
+        description: Automatic capacity request identity. Leave empty when starting a check by hand.
+        required: false
 permissions:
   contents: read
   issues: write
@@ -293,8 +303,15 @@ permissions:
   id-token: write
 jobs:
   gate:
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      pull-requests: write
+      id-token: write
     if: github.event_name != 'issue_comment' || contains(github.event.comment.body, '/counterfact')
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     outputs:
       allowed: ${{ steps.request.outputs.allowed }}
       kind: ${{ steps.request.outputs.kind }}
@@ -305,6 +322,12 @@ jobs:
         with:
           mode: gate
   check:
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+      pull-requests: write
+      id-token: write
     needs: gate
     if: needs.gate.outputs.allowed == 'true'
     concurrency:
@@ -529,6 +552,30 @@ Not analyzed:
 </details>
 ```
 
+
+## Automatic capacity waiting, December 26, 2026
+
+Owner-supplied messages, with only the numeric placeholders substituted. The 403 text applies to daily checks:
+
+- Waiting, in the job log and step summary on every wait: "Counterfact is at capacity, so this check is waiting and will start automatically. Next try in <N> seconds."
+- Dispatch accepted, in one edited pull request comment or daily issue and in the job log and summary: "Counterfact is still at capacity. A new run of this check will start automatically in <N> minutes."
+- Dispatch denied with HTTP 403: "Counterfact is still at capacity. This check will run again automatically with the next daily check. To have it retry sooner, add `actions: write` to the workflow's permissions."
+
+Additional status explanations below are **Proposed, pending Arya approval**:
+
+- Chain cap: "Counterfact is still at capacity. This check has reached its limit of 8 automatic retries. The next daily check will try again automatically."
+- Dispatch failed: "Counterfact is still at capacity. GitHub could not start another run. The next daily check will try again automatically."
+- Old workflow inputs: "Counterfact is still at capacity. The next daily check will try again automatically. Add the capacity retry inputs from the Counterfact Action README to this workflow to enable earlier retries."
+- Invalid retry inputs: "The capacity retry inputs are invalid. Use a not-before timestamp less than 6 hours ahead and a capacity-attempt count from 1 to 8, or leave both empty."
+
+The once-per-period allowance setting does not disable capacity waiting. `CF_ACTION_CAPACITY_WAIT: 'false'` restores the previous five-minute retry policy, one sign-in attempt, and no dispatch or gate wait; apply it to both jobs. With both off switches set to `'false'`, the mixed outage and allowance reply retains its exact output, including #36's approved Discussions sentence. Failure codes, reasons and stderr are logged with token redaction. Buffered stderr is emitted after each attempt exits; this timing change is Proposed, pending Arya approval. The proposed CLI prefix was removed. CLI diagnostics are not posted in PR comments or issues.
+
+PR fallback wording, partial-success notices, the `capacity-request` workflow input description, the existing capacity input descriptions, and the capacity README prose are **Proposed, pending Arya approval**. Exact runtime text is in `src/copy.mjs`; the first three messages above retain their explicit owner approval.
+
+Explicit pre-analysis capacity refusal codes (`run_capacity_used`, `rate_limited`, `free_cap_reached`) and sign-in HTTP 429/503 enter the full capacity chain. Generic exit-3 failures retain the former five-minute local retry policy and existing availability wording. CLI 0.4.16 fills `checkId` from saved results only; null does not prove that no analysis started. Expanding generic failures to automatic dispatch requires an owner decision or a CLI distinction. If a later retry reports explicit capacity, its timing applies immediately, but earlier ambiguity still prevents dispatch. With capacity waiting disabled, classification and the full 25-minute analysis deadline match the previous behavior, including input failure for legacy `free_cap_reached`.
+
+Capacity waiting and dispatch notices keep their own sentences without the Discussions suffix. Actual failure messages retain #36's approved suffix, including timeout, unreadable-result, CLI installation, sign-in and Action errors. This preserves the three owner-supplied capacity messages verbatim.
+
 ## Launch-day support (December 26, 2026)
 
 Status: **Approved by the owner, 2026-12-26**. Append this sentence, separated by one space, to failure messages owned by `src/copy.mjs`:
@@ -540,3 +587,44 @@ This applies to `runTimeLimit`, `unavailable`, `dailyUnavailable`, `idTokenPermi
 In the README's Setup section, immediately after the paragraph ending "With the GitHub identity token, that first check uses one run.", add:
 
 Questions or problems during setup: ask in [GitHub Discussions](https://github.com/counterfact-labs/counterfact-action/discussions).
+
+The request-aware workflow `run-name`, gate `actions: read` permission, and workflow-history explanation are Proposed, pending Arya approval. Workflow titles and check job outcomes replace a mutable comment marker so overlapping gates cannot overwrite request history.
+
+
+## Capacity retry notices and request identity, December 26, 2026
+
+Status: **Approved December 27, 2026**. These replace the earlier automatic-start promise when a pull request retry stops. Earlier findings stay in the same comment. A hidden original-request marker prevents an older retry from replacing a newer request's reply.
+
+| ID | Text | Status |
+|---|---|---|
+| `capacityRetryHeadChanged` | `This automatic retry stopped because the pull request changed commits. No further retry is scheduled for this request.` | Approved December 27, 2026 |
+| `capacityRetryUnverified` | `This automatic retry stopped because GitHub's workflow history could not be verified. No further retry is scheduled for this request.` | Approved December 27, 2026 |
+
+Temporary GitHub history reads get up to three attempts, with one-second and two-second delays. Permission failures are not retried. A closed pull request uses the previously approved `prClosed` wording. Daily workflow dispatches do not supersede PR retries. Generated dispatch delays are capped at 5.5 hours, leaving 30 minutes before the gate timeout. The request identity uses a run id, never a run number.
+
+Rows R13, R18, and R20 are Proposed because their README behavior or permissions changed. The action.yml snapshot is restored from origin/main; the README workflow snapshot includes its run-name and gate permissions. No new approval of either snapshot is implied by the synchronization test.
+
+## Stopped-retry notices, December 27, 2026
+
+The owner approved additional wording that replaces an automatic-start promise if it says plainly what happened and what happens next, without em dashes. The following messages follow that approval. Other pending capacity wording and policy decisions retain their existing status. R11 is Proposed because its current README paragraph has additional sentences; earlier approvals of quoted R11 sentences above are preserved.
+
+| ID | Text | Status |
+|---|---|---|
+| `capacityRetryPullUnavailable` | `This automatic retry stopped because GitHub could not load the pull request. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+| `capacityRetryDisabled` | `This automatic retry stopped because capacity waiting was disabled. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+| `capacityRetrySuperseded` | `A newer request replaced this automatic retry. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+| `capacityRetryRerun` | `This automatic retry stopped because the workflow was rerun manually. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+| `capacityRetrySignInFailed` | `This automatic retry stopped because Counterfact could not sign in. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+| `capacityRetryCliUnavailable` | `This automatic retry stopped because the Counterfact CLI could not be installed. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+| `capacityRetryUnexpected` | `This automatic retry stopped because the check encountered an unexpected error. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+| `capacityRetryInvalidInputs` | `This automatic retry stopped because its retry inputs were invalid. No further retry is scheduled for this request.` | Approved under December 27, 2026 wording decision |
+
+Temporary pull request lookups now use the same three-attempt policy as workflow history reads in both gate modes. Superseded requests and manual reruns have their own reasons. Invalid manual pull request targets, including targets with whitespace, do not stop a waiting retry. Stopping a retry preserves the previous-findings sentence as well as the findings. A retry that reaches an already reported allowance refusal replaces its waiting promise with the existing allowance wording, then resumes ordinary duplicate suppression. Disabling capacity waiting clears queued retry promises and restores deadline-clipped backoff and time-limit warnings for late failures. CLI error output is logged one line at a time, with workflow command delimiters escaped in plain logs.
+
+## Sign-in timeouts and retry comment cleanup, December 27, 2026
+
+Sign-in retains separate 15-second GitHub and 30-second Counterfact request limits. Capacity waiting shortens each request only to the budget remaining when that request starts; the off switch leaves both limits unchanged. Closed-PR retries emit one notice. A newly accepted check replaces an older retry promise before sign-in, using the existing approved `capacityRetrySuperseded` message and preserving prior findings. Equal or newer request markers are left alone.
+
+When a sign-in request times out at the end of the budget after an earlier HTTP 429 or 503, the Action uses that capacity refusal to dispatch another retry. No analysis has started. A timeout without an earlier capacity refusal or before the budget ends still reports a sign-in failure. The comment lookup and cleanup for a newly accepted pull request check also apply when capacity waiting is disabled. A 403 response from that lookup or update fails the job before analysis; the README discloses this behavior under the existing Proposed wording status.
+
+The README now states two limits explicitly: sanitized analysis code/reason logs and buffered, line-by-line CLI stderr remain with capacity waiting disabled; Node setup, dependency installation, or checkout failures can prevent an earlier retry promise from being updated. This added prose remains Proposed under the existing README wording review. The setup-start disclosure from origin/main #37 is preserved in the README and this snapshot. The two expressly approved stopped-retry messages are unchanged.

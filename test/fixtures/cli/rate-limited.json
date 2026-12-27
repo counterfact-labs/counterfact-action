@@ -1,0 +1,17 @@
+{
+  "source": "@counterfact-labs/cli@0.4.16 published dist/cli/json-output.js and dist/contract/cli-refusals.js, executed with the matching failure code",
+  "exitCode": 3,
+  "stdout": {
+    "schemaVersion": 1,
+    "checkId": null,
+    "status": "failed",
+    "findings": [],
+    "ci": null,
+    "detailsUrl": null,
+    "error": {
+      "class": "service_error",
+      "code": "rate_limited",
+      "message": "Too many requests. Try again in about 42 seconds."
+    }
+  }
+}

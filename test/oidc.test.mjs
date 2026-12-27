@@ -52,3 +52,14 @@ test('without a secret the identity token is exchanged', async () => {
   const { fetch } = fakeFetch([['https://pipelines.example.test/', [200, { value: 'jwt' }]], ['https://app.counterfactlabs.com/', [200, { status: 'connected', token: credential }]]]);
   assert.deepEqual(await resolveCredential({ ...oidcEnv, CF_ACTION_TOKEN: '' }, { fetch }), { status: 'connected', token: credential, source: 'oidc' });
 });
+
+for (const [status, body, headers, seconds] of [
+  [429, { code: 'rate_limited' }, { 'Retry-After': '42' }, 42],
+  [503, { code: 'unavailable', retryAfterSeconds: 30 }, {}, 30],
+  [503, {}, { 'Retry-After': '5' }, 5],
+  [429, 'Cloud Run overloaded', { 'Retry-After': '15' }, 15],
+  [503, {}, {}, undefined],
+]) test(`sign-in HTTP ${status} carries retry information: ${JSON.stringify(body)}`, async () => {
+  const fetch = async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers });
+  await assert.rejects(exchangeIdToken('jwt', {}, { fetch }), error => error.status === status && error.retryable === true && error.retryAfterSeconds === seconds);
+});

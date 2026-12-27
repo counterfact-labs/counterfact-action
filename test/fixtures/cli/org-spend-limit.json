@@ -1,0 +1,17 @@
+{
+  "source": "@counterfact-labs/cli@0.4.16 published dist/cli/json-output.js and dist/contract/cli-refusals.js, executed with the matching failure code",
+  "exitCode": 1,
+  "stdout": {
+    "schemaVersion": 1,
+    "checkId": null,
+    "status": "failed",
+    "findings": [],
+    "ci": null,
+    "detailsUrl": null,
+    "error": {
+      "class": "input_error",
+      "code": "org_spend_limit",
+      "message": "The account spending limit was reached. Ask Counterfact to raise it."
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "source": "@counterfact-labs/cli@0.4.16 published dist/cli/json-output.js and dist/contract/cli-refusals.js, executed with the matching failure code",
+  "exitCode": 1,
+  "stdout": {
+    "schemaVersion": 1,
+    "checkId": null,
+    "status": "failed",
+    "findings": [],
+    "ci": null,
+    "detailsUrl": null,
+    "error": {
+      "class": "input_error",
+      "code": "free_cap_reached",
+      "message": "Counterfact can't start new analyses today. Try again tomorrow; this didn't use a run."
+    }
+  }
+}

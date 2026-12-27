@@ -22,7 +22,7 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
   const isCurrent = a => { const shown = startedOf(previous.get(a.name)); return !shown || !validStart(a.startedAt) || a.startedAt >= shown; };
   const current = agents.filter(isCurrent);
   if (previousBody && agents.length && !current.length) return null;
-  const service = current.find(a => a.outcome.kind === 'service');
+  const service = current.find(a => a.outcome.capacityNotice) ?? current.find(a => a.outcome.kind === 'service');
   const refused = current.find(a => a.outcome.kind === 'out_of_runs');
   const markers = oncePerPeriod ? currentDailyMarkers(previousBody, date) : [];
   const marker = oncePerPeriod && refused ? refusalMarker(refused.outcome, date, now) : null;
@@ -36,7 +36,8 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
   else if (refused && !refusalShown) notice = renderNotChecked(refused.outcome, refused.outcome.runsExhausted ? copy.tonightNotChecked : copy.dailyNotChecked(date)) + (previous.size ? copy.lastCheckNote : '');
   // Legacy output lists both failures. Once-per-period notices take priority so
   // subsequent outages cannot replace them with a new dated line each night.
-  if (service && (!oncePerPeriod || !notice)) parts.push(copy.dailyUnavailable(date, copy.lastCheckNote));
+  if (service?.outcome.capacityNotice) parts.push(service.outcome.capacityNotice + (previous.size ? copy.lastCheckNote : ''));
+  else if (service && (!oncePerPeriod || !notice)) parts.push(copy.dailyUnavailable(date, copy.lastCheckNote));
   if (notice) parts.push(notice);
   for (const agent of agents) {
     const { outcome } = agent;
@@ -55,11 +56,12 @@ export function renderIssue({ previousBody, branch, date, agents, now = Date.now
     if (section) parts.push(`${copy.sectionStart(Buffer.from(agent.name).toString('base64url'))}\n${section}\n${copy.sectionEnd}`);
   }
   let body = fitToLimit(parts);
-  // A dismissal of an allowance-only issue must not silence its first findings.
+  // A dismissal of a notice-only issue must not silence its first findings.
   // Consume this marker as soon as findings are shown, even if the issue is open.
   if (previousBody?.endsWith(ALLOWANCE_ONLY) && !body.includes(copy.findingsHeading)) body += ALLOWANCE_ONLY;
   const recorded = current.some(agent => agent.outcome.kind === 'ok' && agent.outcome.result.comparison === 'recorded');
   if (oncePerPeriod && refusalShown && !recorded && previousBody?.endsWith(CLOSED_CLEAN)) body += CLOSED_CLEAN;
+  if (service?.outcome.capacityNotice && previousBody?.endsWith(CLOSED_CLEAN) && !body.includes(copy.findingsHeading) && !body.endsWith(CLOSED_CLEAN)) body += CLOSED_CLEAN;
   // Unchanged days write nothing unless a section is missing, an agent was removed, or an old notice must clear.
   return previousBody !== null && body === previousBody ? null : body;
 }
@@ -72,18 +74,24 @@ export async function upsertIssue(github, body) {
   await github.createIssue(copy.issueTitle, body); return 'created';
 }
 // A check with no findings stays quiet: it opens no issue, and it closes the open one after showing that the findings are gone.
-// New findings reopen an issue this action closed or opened solely for an allowance notice.
+// New findings reopen an issue this action closed or opened solely for an allowance or capacity notice.
 // An issue a maintainer closed while it listed findings stays closed and is updated in place.
 const CLOSED_CLEAN = '\n<!-- counterfact-action:closed-clean -->';
 const ALLOWANCE_ONLY = '\n\n<!-- counterfact-action:allowance-only -->';
-export async function publishIssue(github, { previous, body, clean, runsExhausted = false, oncePerPeriod = true }) {
+export async function publishIssue(github, { previous, body, clean, runsExhausted = false, capacityWaiting = false, oncePerPeriod = true }) {
   if (oncePerPeriod && body === null && !clean) return 'unchanged';
-  // Exhausted accounts need one visible notice per period, even when there are no findings.
+  // Exhausted accounts get one notice per period. Capacity waits can also open a notice-only issue.
   const newPeriod = oncePerPeriod && runsExhausted && refusalMarkers(body).some(marker => !refusalMarkers(previous?.body).includes(marker));
   if (newPeriod) {
     if (previous?.state !== 'open' && !body.includes(copy.findingsHeading) && !body.endsWith(ALLOWANCE_ONLY)) body += ALLOWANCE_ONLY;
     if (previous) { await github.updateIssue(previous.number, body, previous.state === 'closed' ? 'open' : undefined); return previous.state === 'closed' ? 'reopened' : 'updated'; }
     await github.createIssue(copy.issueTitle, body); return 'created';
+  }
+  if (capacityWaiting && body !== null && !body.includes(copy.findingsHeading)) {
+    if ((!previous || !previous.body.includes(copy.findingsHeading)) && !body.endsWith(ALLOWANCE_ONLY) && !body.endsWith(CLOSED_CLEAN)) body += ALLOWANCE_ONLY;
+    if (previous) await github.updateIssue(previous.number, body);
+    else await github.createIssue(copy.issueTitle, body);
+    return previous ? 'updated' : 'created';
   }
   const shown = body ?? previous?.body ?? '';
   // Outages and daily limits stay quiet without an open issue.

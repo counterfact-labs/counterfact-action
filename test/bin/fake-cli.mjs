@@ -14,5 +14,6 @@ if (process.env.CF_FAKE_CLI_HANG === '1') {
   if(noise)process.stdout.write('## Files sent\n\n- "a.md": 3 bytes sent\n{"schemaVersion":0}\n');
   process.stdout.write((typeof fixture.stdout==='string'?fixture.stdout:JSON.stringify(fixture.stdout))+'\n');
   if(noise)process.stdout.write('Full results: https://app.counterfactlabs.com/projects/p/findings\n[1, 2]\n');
+  if (fixture.stderr) process.stderr.write(fixture.stderr);
   process.exitCode=fixture.exitCode;
 }

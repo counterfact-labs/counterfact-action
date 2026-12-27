@@ -1,3 +1,4 @@
+import { MAX_CAPACITY_DISPATCHES } from './retry.mjs';
 export const countForm = (n, one, many) => n === 1 ? one : many;
 export const pacificDate = iso => new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Los_Angeles', month: 'long', day: 'numeric', year: 'numeric',
@@ -15,6 +16,34 @@ export function failureMessage(message, format = text => text) {
 }
 
 export const copy = Object.freeze({
+  // Owner-supplied verbatim in the original Action brief, December 26, 2026 (these three messages only).
+  capacityWaiting: seconds => `Counterfact is at capacity, so this check is waiting and will start automatically. Next try in ${seconds} seconds.`,
+  capacityRedispatched: minutes => `Counterfact is still at capacity. A new run of this check will start automatically in ${minutes} minutes.`,
+  capacityDispatchDenied: "Counterfact is still at capacity. This check will run again automatically with the next daily check. To have it retry sooner, add `actions: write` to the workflow's permissions.",
+  // Proposed: daily retry limits, dispatch failures and input validation. Arya approval pending.
+  capacityChainLimit: `Counterfact is still at capacity. This check has reached its limit of ${MAX_CAPACITY_DISPATCHES} automatic retries. The next daily check will try again automatically.`,
+  capacityDispatchUnavailable: 'Counterfact is still at capacity. GitHub could not start another run. The next daily check will try again automatically.',
+  capacityDispatchInputs: 'Counterfact is still at capacity. The next daily check will try again automatically. Add the capacity retry inputs from the Counterfact Action README to this workflow to enable earlier retries.',
+  capacityInputsInvalid: `The capacity retry inputs are invalid. Use a not-before timestamp less than 6 hours ahead and a capacity-attempt count from 1 to ${MAX_CAPACITY_DISPATCHES}, or leave both empty.`,
+  // Proposed: PRs have no automatic daily check. Arya approval pending.
+  capacityPrDispatchDenied: "Counterfact is still at capacity. To retry this pull request check, add `actions: write` to the workflow's permissions and comment `/counterfact` again.",
+  capacityPrChainLimit: `Counterfact is still at capacity. This check has reached its limit of ${MAX_CAPACITY_DISPATCHES} automatic retries. To retry this pull request check, comment \`/counterfact\` again.`,
+  capacityPrDispatchUnavailable: 'Counterfact is still at capacity. GitHub could not start another run. To retry this pull request check, comment `/counterfact` again.',
+  capacityPrDispatchInputs: 'Counterfact is still at capacity. Add the capacity retry inputs from the Counterfact Action README to this workflow, then comment `/counterfact` again.',
+  // Proposed: avoid paying again for agents already analyzed. Arya approval pending.
+  capacityPartial: daily => 'Counterfact is still at capacity. Automatic retries have stopped to avoid repeating an analysis. ' + (daily ? 'The next daily check will try again automatically.' : 'To retry this pull request check, comment `/counterfact` again.'),
+  // Approved December 27, 2026: replace an earlier automatic-start promise when its retry stops.
+  capacityRetryHeadChanged: 'This automatic retry stopped because the pull request changed commits. No further retry is scheduled for this request.',
+  capacityRetryUnverified: "This automatic retry stopped because GitHub's workflow history could not be verified. No further retry is scheduled for this request.",
+  capacityRetryPullUnavailable: 'This automatic retry stopped because GitHub could not load the pull request. No further retry is scheduled for this request.',
+  capacityRetryDisabled: 'This automatic retry stopped because capacity waiting was disabled. No further retry is scheduled for this request.',
+  capacityRetrySuperseded: 'A newer request replaced this automatic retry. No further retry is scheduled for this request.',
+  capacityRetryRerun: 'This automatic retry stopped because the workflow was rerun manually. No further retry is scheduled for this request.',
+  capacityRetrySignInFailed: 'This automatic retry stopped because Counterfact could not sign in. No further retry is scheduled for this request.',
+  capacityRetryCliUnavailable: 'This automatic retry stopped because the Counterfact CLI could not be installed. No further retry is scheduled for this request.',
+  capacityRetryUnexpected: 'This automatic retry stopped because the check encountered an unexpected error. No further retry is scheduled for this request.',
+  capacityRetryInvalidInputs: 'This automatic retry stopped because its retry inputs were invalid. No further retry is scheduled for this request.',
+
   // Approved: diagnostic for an invalid Action mode.
   modeInvalid: 'The mode input must be check or gate.',
   // Approved: warning for the overall check deadline (batch 2, contradiction 2).

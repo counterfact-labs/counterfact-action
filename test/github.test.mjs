@@ -45,3 +45,23 @@ test('pagination limits never turn an incomplete issue or comment lookup into an
  }
 });
 test('a stalled API request times out rather than hanging the workflow',async t=>{const apiUrl=await serve(t,(_req,res)=>{setTimeout(()=>json(res,{}),200);});const g=createGitHub({apiUrl,repo:'o/r',token:'test',timeoutMs:20});await assert.rejects(g.getPull(7),e=>e.name==='TimeoutError'||e.name==='AbortError');});
+
+test('workflow history maps immutable run metadata and paginates runs and check jobs', async t => {
+  const raw = { id: 1000, run_number: 10, run_attempt: 1, display_title: 'Counterfact issue_comment 7 100', event: 'issue_comment', created_at: '2026-12-26T19:00:00Z' };
+  const g = await gh(t, (req, res) => {
+    const url = new URL(req.url, 'http://fixture.local');
+    if (url.pathname.endsWith('/runs/1000')) return json(res, raw);
+    const jobs = url.pathname.endsWith('/jobs');
+    if (jobs) assert.equal(url.searchParams.get('filter'), 'all');
+    if (!jobs) {
+      assert.equal(url.pathname, '/repos/owner/repo/actions/workflows/counterfact.yml/runs');
+      assert.equal(url.searchParams.get('created'), '>=2026-12-26T19:00:00Z');
+    }
+    const second = url.searchParams.get('page') === '2';
+    const data = jobs ? { jobs: [{ name: second ? 'check' : 'gate', conclusion: 'success' }] } : { workflow_runs: [{ ...raw, id: second ? 1200 : 1000, run_number: second ? 12 : 10 }] };
+    json(res, data, 200, second ? {} : { link: `<http://${req.headers.host}${req.url}&page=2>; rel="next"` });
+  });
+  assert.deepEqual(await g.getWorkflowRun(1000), { id: 1000, number: 10, attempt: 1, title: raw.display_title, event: raw.event, createdAt: raw.created_at });
+  assert.deepEqual((await g.listWorkflowRuns('counterfact.yml', raw.created_at)).map(run => run.number), [10, 12]);
+  assert.deepEqual(await g.listWorkflowRunJobs(1000), [{ name: 'gate', conclusion: 'success' }, { name: 'check', conclusion: 'success' }]);
+});

@@ -1,7 +1,7 @@
 /** Writes a workflow annotation, or with kind 'log' a plain job log line that needs no step debug logging. */
 export function annotate(kind, message, write = text => process.stdout.write(text)) {
   const escaped = String(message).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
-  write(kind === 'log' ? `${escaped}\n` : `::${kind}::${escaped}\n`);
+  write(kind === 'log' ? `${escaped.replaceAll('::', '%3A%3A')}\n` : `::${kind}::${escaped}\n`);
 }
 // Each field must have the shape of what it names, so a token, path, or message text cannot pass.
 const SHAPE = {

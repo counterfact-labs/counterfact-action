@@ -180,3 +180,9 @@ test('a monthly refusal notice names no time of day, and an older notice is carr
   assert.doesNotMatch(carried, /Tonight/);
   assert.equal((carried.match(/The daily check didn't run: this account/g) ?? []).length, 1);
 });
+
+test('an earlier unrelated failure cannot hide the capacity notice', async () => {
+  const unreadable = { name: 'A', outcome: { kind: 'service', retryable: false, message: 'unreadable' } };
+  const blocked = { name: 'B', outcome: { kind: 'service', retryable: true, capacityNotice: 'Counterfact is still at capacity. A new run of this check will start automatically in 15 minutes.' } };
+  assert.match(render([unreadable, blocked]), /A new run of this check will start automatically/);
+});
