@@ -2,6 +2,7 @@ import { copy, pacificDate } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { codeText, renderFindings, renderFiles, renderNotChecked, renderFailure, fitToLimit } from './render.mjs';
 import { refusalMarker, refusalMarkers, currentDailyMarkers, currentRefusalNotice } from './refusal.mjs';
+import { isAnalysisComplete } from './analysis.mjs';
 export function parseSections(body) {
   const sections = new Map();
   const re = /<!-- counterfact-agent:([A-Za-z0-9_-]+) -->\n([\s\S]*?)\n<!-- \/counterfact-agent -->/g;
@@ -17,6 +18,13 @@ export function hasRecordedSection(body, name, commit) {
   const section = parseSections(body ?? '').get(name);
   return typeof commit === 'string' && section?.match(/^Counterfact checked commit `([^`]+)` on /m)?.[1] === commit.slice(0, 7);
 }
+// A completed response can leave an earlier section in place, so its status still matters.
+export function retainedIncompleteSections(body, agents) {
+  const sections = parseSections(body ?? '');
+  return agents.filter(agent => agent.outcome.kind === 'ok' && isAnalysisComplete(agent.outcome.result))
+    .map(agent => ({ name: agent.name, section: sections.get(agent.name) }))
+    .filter(({ section }) => section?.split('\n\n')[2]?.startsWith(copy.analysisIncomplete));
+}
 const isQuietIssue = (previous, body = previous?.body ?? '') => previous?.state !== 'open' && !body.includes(copy.findingsHeading);
 export function resultsRecoveryNotice(previous, unrecovered) {
   if (!unrecovered.some(({ name, commit }) => !hasRecordedSection(previous?.body, name, commit))) return null;
@@ -27,8 +35,9 @@ export function resultsRecoveryNotice(previous, unrecovered) {
 const STARTED = /^<!-- counterfact-started:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z) -->\n/;
 const startedOf = section => section?.match(STARTED)?.[1] ?? null;
 const validStart = value => typeof value === 'string' && STARTED.test(`<!-- counterfact-started:${value} -->\n`);
-export function renderIssue({ previousBody, branch, date, agents, failure = null, now = Date.now(), oncePerPeriod = true, failurePosts = true }) {
+export function renderIssue({ previousBody, branch, date, agents, failure = null, now = Date.now(), oncePerPeriod = true, failurePosts = true, retainSuperseded = true, retainedSections = [] }) {
   const previous = parseSections(previousBody ?? '');
+  const retained = new Map(retainedSections.map(({ name, section }) => [name, section]));
   // Overlapping runs can finish out of order; a result from a check that started earlier than the one shown is dropped.
   const isCurrent = a => { const shown = startedOf(previous.get(a.name)); return !shown || !validStart(a.startedAt) || a.startedAt >= shown; };
   const current = agents.filter(isCurrent);
@@ -67,14 +76,16 @@ export function renderIssue({ previousBody, branch, date, agents, failure = null
     if (current.includes(agent) && outcome.kind === 'empty') {
       const started = validStart(agent.startedAt) ? `<!-- counterfact-started:${agent.startedAt} -->\n` : '';
       section = started + [copy.agentHeading(toInertText(agent.name)), copy.noFilesToCheck].join('\n\n');
-    } else if (current.includes(agent) && outcome.kind === 'ok' && outcome.result.comparison === 'recorded') {
+    } else if (current.includes(agent) && outcome.kind === 'ok' && (!retainSuperseded || outcome.result.comparison !== 'superseded') && (outcome.result.comparison === 'recorded' || !isAnalysisComplete(outcome.result))) {
       const started = validStart(agent.startedAt) ? `<!-- counterfact-started:${agent.startedAt} -->\n` : '';
-      const findings = outcome.result.analyzedFiles?.length === 0 ? copy.noFilesToCheck : outcome.result.findings.length ? copy.findingsHeading + '\n\n' + renderFindings(outcome.result.findings, Infinity).text : copy.noFindings;
-      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), validStart(agent.startedAt) ? pacificDate(agent.startedAt) : date), findings, renderFiles(outcome.result)].filter(Boolean).join('\n\n');
+      const complete = isAnalysisComplete(outcome.result);
+      const findings = complete && outcome.result.analyzedFiles?.length === 0 ? copy.noFilesToCheck : outcome.result.findings.length ? copy.findingsHeading + '\n\n' + renderFindings(outcome.result.findings, Infinity).text : complete ? copy.noFindings : '';
+      section = started + [copy.agentHeading(toInertText(agent.name)), copy.agentCheckedAt(codeText(agent.sha.slice(0, 7)), validStart(agent.startedAt) ? pacificDate(agent.startedAt) : date), complete ? '' : renderFailure(agent.name, outcome), findings, renderFiles(outcome.result)].filter(Boolean).join('\n\n');
     } else if (!section && outcome.kind === 'ok' && outcome.result.comparison === 'unchanged') {
       const baseline = outcome.result.baseline;
       section = [copy.agentHeading(toInertText(agent.name)), copy.unchangedNoSection(codeText(baseline?.commit?.slice(0, 7)), baseline?.recordedAt ? pacificDate(baseline.recordedAt) : date), renderFiles(outcome.result)].filter(Boolean).join('\n\n');
     }
+    section = retained.get(agent.name) ?? section;
     if (section) parts.push(`${copy.sectionStart(Buffer.from(agent.name).toString('base64url'))}\n${section}\n${copy.sectionEnd}`);
   }
   let body = fitToLimit(parts);

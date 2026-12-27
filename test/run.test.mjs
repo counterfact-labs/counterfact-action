@@ -27,6 +27,252 @@ async function setRefusal(s, overrides = {}) {
 const issueWrites = gh => gh.calls.filter(c => ['createIssue', 'updateIssue'].includes(c.method));
 const commentWrites = gh => gh.calls.filter(c => ['createIssueComment', 'updateIssueComment'].includes(c.method));
 
+async function setAnalysisResult(s, fields, fixtureName = s.deps.target.mode === 'daily' ? 'daily-recorded-clean' : 'pr-no-new') {
+  const output = await fixture(fixtureName);
+  Object.assign(output.stdout, fields);
+  const file = join(s.deps.tempDir, 'analysis-result.json');
+  await writeFile(file, JSON.stringify(output));
+  s.deps.env.CF_FAKE_CLI_FIXTURES = file;
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'summary.md');
+  return output;
+}
+
+for (const mode of ['daily', 'pull_request']) for (const scenario of [
+  { label: 'complete', fields: { analysisComplete: true, warnings: [] }, exit: 0 },
+  { label: 'incomplete with a reason', fields: { analysisComplete: false, warnings: ['The structural pass failed; no structural proposals this time.'] }, exit: 1 },
+  { label: 'incomplete without a reason', fields: { analysisComplete: false }, exit: 1 },
+  { label: 'unknown completeness', fields: { analysisComplete: null, warnings: [] }, exit: 1 },
+  { label: 'older CLI with no field', fields: {}, exit: 0 },
+]) test(`${mode}: ${scenario.label} controls visible results, issue closure, and job conclusion`, async () => {
+  const s = await setup({ mode, github: mode === 'daily' ? { issues: [{ ...await oldIssue(), state: 'open' }] } : {} });
+  await setAnalysisResult(s, scenario.fields);
+  assert.equal(await run(s.deps), scenario.exit);
+  assert.equal(s.calls.length, 1, 'an incomplete analysis must not be retried');
+  const body = mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body;
+  for (const text of [body, await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    if (scenario.exit) {
+      assert.match(text, /Analysis incomplete\./);
+      assert.doesNotMatch(text, /No (?:new )?(?:problems|findings)/i);
+      if (scenario.fields.warnings?.length) assert.ok(text.includes(scenario.fields.warnings[0]));
+    } else {
+      assert.match(text, mode === 'daily' ? /No problems found/ : /No new problems found/);
+      assert.doesNotMatch(text, /incomplete/i);
+    }
+  }
+  if (mode === 'daily') assert.equal(s.gh.issues[0].state, scenario.exit ? 'open' : 'closed');
+  if (scenario.exit) assert.ok(s.annotations.some(a => a.kind === 'error' && /Analysis incomplete\./.test(a.message)));
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: failure-posting switches cannot hide an incomplete analysis`, async () => {
+  const s = await setup({ mode });
+  Object.assign(s.deps.env, { CF_ACTION_FAILURE_POSTS: 'false', CF_ACTION_RUNOUT_ONCE: 'false', CF_ACTION_CAPACITY_WAIT: 'false' });
+  await setAnalysisResult(s, { analysisComplete: false, warnings: [] });
+  assert.equal(await run(s.deps), 1);
+  assert.match(mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body, /Analysis incomplete\./);
+});
+
+for (const mode of ['daily', 'pull_request']) for (const fixtureName of ['service-unavailable', 'service-unreachable', 'run-capacity', 'out-of-runs', 'daily-run-limit', 'legacy-daily-limit', 'remote-required', 'input-empty-token', 'done-without-ci']) test(`${mode}: completeness fields preserve ${fixtureName} text, issue policy, and exit code on repeated checks`, async () => {
+  const scenarios = [];
+  for (const fields of [{}, { analysisComplete: false, warnings: ['A required analysis check failed.'] }]) {
+    const s = await setup({ mode });
+    const output = await fixture(fixtureName);
+    if (fixtureName === 'run-capacity') output.stdout.error.retryAfterSeconds = 86400;
+    await setAnalysisResult(s, { ...fields, error: output.stdout.error }, fixtureName);
+    const exits = [await run(s.deps), await run(s.deps)];
+    scenarios.push({ exits, issues: s.gh.issues, comments: s.gh.comments, annotations: s.annotations,
+      issueWrites: issueWrites(s.gh), commentWrites: commentWrites(s.gh), summary: await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8') });
+  }
+  assert.deepEqual(scenarios[1], scenarios[0]);
+  assert.doesNotMatch(scenarios[1].summary, /Analysis incomplete|A required analysis check failed/);
+});
+
+for (const fixtureName of ['out-of-runs', 'daily-run-limit', 'run-capacity']) test(`completeness fields cannot reopen a closed-clean issue for ${fixtureName}`, async () => {
+  const previous = { ...await oldIssue(), state: 'closed', body: renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] }) + '\n<!-- counterfact-action:closed-clean -->' };
+  const scenarios = [];
+  for (const fields of [{}, { analysisComplete: false, warnings: [] }]) {
+    const s = await setup({ mode: 'daily', github: { issues: [{ ...previous }] } });
+    const output = await fixture(fixtureName);
+    if (fixtureName === 'run-capacity') output.stdout.error.retryAfterSeconds = 86400;
+    await setAnalysisResult(s, { ...fields, error: output.stdout.error }, fixtureName);
+    scenarios.push({ exit: await run(s.deps), issues: s.gh.issues, writes: issueWrites(s.gh) });
+  }
+  assert.deepEqual(scenarios[1], scenarios[0]);
+});
+
+for (const mode of ['daily', 'pull_request']) test(`${mode}: the spending-limit reason reaches reports and the job error`, async () => {
+  const s = await setup({ mode });
+  await setAnalysisResult(s, { analysisComplete: false, warnings: [], limitReached: true });
+  assert.equal(await run(s.deps), 1);
+  for (const text of [mode === 'daily' ? s.gh.issues[0].body : s.gh.comments[0].body,
+    await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8'), s.annotations.find(a => a.kind === 'error').message]) {
+    assert.match(text, /Analysis incomplete\./);
+    assert.match(text, /Some checks were skipped to keep this analysis within its spending limit\./);
+  }
+});
+
+test('an incomplete daily analysis opens a notice instead of staying quietly clean', async () => {
+  const s = await setup({ mode: 'daily' });
+  await setAnalysisResult(s, { analysisComplete: false });
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.issues.length, 1);
+  assert.equal(s.gh.issues[0].state, 'open');
+  assert.match(s.gh.issues[0].body, /Analysis incomplete\./);
+});
+
+test('an incomplete analysis reopens an issue previously closed clean', async () => {
+  const body = renderIssue({ previousBody: null, branch: 'main', date: 'December 17, 2026', agents: [await daily('A', 'daily-recorded-clean')] });
+  const s = await setup({ mode: 'daily', github: { issues: [{ number: 3, title: 'Counterfact: agent check', userType: 'Bot', state: 'closed', body: body + '\n<!-- counterfact-action:closed-clean -->' }] } });
+  await setAnalysisResult(s, { analysisComplete: false });
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.issues[0].state, 'open');
+  assert.doesNotMatch(s.gh.issues[0].body, /closed-clean|No problems found/);
+});
+
+test('unchanged daily recovery preserves an incomplete result and its reason', async () => {
+  const first = await setup({ mode: 'daily' });
+  const recorded = await setAnalysisResult(first, { analysisComplete: false, warnings: ['The structural pass failed; no structural proposals this time.'] });
+  assert.equal(await run(first.deps), 1);
+  const second = await setup({ mode: 'daily', fixtures: ['daily-unchanged'] });
+  second.deps.tempDir = first.deps.tempDir;
+  await setAnalysisResult(second, { analysisComplete: true, warnings: [], ci: { comparison: 'unchanged', baseline: { checkId: recorded.stdout.checkId, commit: first.deps.target.sha } } }, 'daily-unchanged');
+  assert.equal(await run(second.deps), 1);
+  for (const text of [second.gh.issues[0].body, await readFile(second.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.match(text, /Analysis incomplete\./);
+    assert.match(text, /The structural pass failed; no structural proposals this time\./);
+    assert.doesNotMatch(text, /No problems found/);
+  }
+});
+
+for (const cached of [true, false]) test(`the completeness off switch restores clean unchanged behavior after an incomplete result, cache available: ${cached}`, async () => {
+  const s = await setup({ mode: 'daily' });
+  const recorded = await setAnalysisResult(s, { analysisComplete: false, warnings: ['A pass failed.'], limitReached: true });
+  assert.equal(await run(s.deps), 1);
+  s.deps.env.CF_ANALYSIS_COMPLETENESS = '0';
+  if (!cached) s.deps.env.CF_ACTION_RESULTS_CACHE = 'false';
+  await setAnalysisResult(s, { ci: { comparison: 'unchanged', baseline: { checkId: recorded.stdout.checkId, commit: s.deps.target.sha } } }, 'daily-unchanged');
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'off-summary.md');
+  s.annotations.length = 0;
+  assert.equal(await run(s.deps), 0);
+  assert.equal(s.gh.issues[0].state, 'closed');
+  assert.ok(!s.annotations.some(a => a.kind === 'error'));
+  assert.doesNotMatch(await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8'), /Analysis incomplete|spending limit|A pass failed/);
+});
+
+for (const comparison of ['superseded', 'recorded']) test(`a complete ${comparison} result cannot close a retained incomplete section`, async () => {
+  const s = await setup({ mode: 'daily' });
+  await setAnalysisResult(s, { analysisComplete: false, warnings: ['The current analysis failed.'] });
+  assert.equal(await run(s.deps), 1);
+  const section = parseSections(s.gh.issues[0].body).get('A');
+  setClock(s, comparison === 'recorded' ? '2026-12-17T20:00:00Z' : '2026-12-19T20:00:00Z');
+  await setAnalysisResult(s, { analysisComplete: true, warnings: [] }, comparison === 'recorded' ? 'daily-recorded-clean' : 'daily-superseded');
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'retained-summary.md');
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.issues[0].state, 'open');
+  assert.equal(parseSections(s.gh.issues[0].body).get('A'), section);
+  const summary = await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /Analysis incomplete\./);
+  assert.match(summary, /The current analysis failed\./);
+  assert.doesNotMatch(summary, /No problems found|closed-clean/);
+});
+
+test('an incomplete superseded daily result shows its reason in the summary and keeps the live section', async () => {
+  const previous = { ...await oldIssue(), state: 'open' };
+  const s = await setup({ mode: 'daily', github: { issues: [previous] } });
+  await setAnalysisResult(s, { analysisComplete: false, warnings: ['An older analysis pass failed.'] }, 'daily-superseded');
+  assert.equal(await run(s.deps), 1);
+  assert.equal(parseSections(s.gh.issues[0].body).get('A'), parseSections(previous.body).get('A'));
+  const summary = await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /Analysis incomplete\./);
+  assert.match(summary, /An older analysis pass failed\./);
+  assert.doesNotMatch(summary, /No problems found/);
+});
+
+for (const newerSection of [false, true]) test(`retaining one incomplete daily section keeps another agent's current incomplete superseded reason in the summary, newer section: ${newerSection}`, async () => {
+  const s = await setup({ mode: 'daily', agents: 2 });
+  s.deps.env.CF_ACTION_RESULTS_CACHE = 'false';
+  await setAnalysisResult(s, { analysisComplete: false, warnings: ['A reading pass failed.'] });
+  s.deps.env.CF_FAKE_CLI_FIXTURES += ',' + (await fakeOptions(['daily-recorded-clean'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 1);
+  if (newerSection) s.gh.issues[0].body = s.gh.issues[0].body.replace('<!-- counterfact-agent:Qg -->\n<!-- counterfact-started:2026-12-18T20:00:00.000Z -->', '<!-- counterfact-agent:Qg -->\n<!-- counterfact-started:2026-12-19T20:00:00.000Z -->');
+  const priorB = parseSections(s.gh.issues[0].body).get('B');
+  await setAnalysisResult(s, { analysisComplete: true, warnings: [] }, 'daily-unchanged');
+  const superseded = await fixture('daily-superseded');
+  Object.assign(superseded.stdout, { analysisComplete: false, warnings: ['B structural pass failed.'] });
+  const file = join(s.deps.tempDir, 'b-superseded.json');
+  await writeFile(file, JSON.stringify(superseded));
+  s.deps.env.CF_FAKE_CLI_FIXTURES += ',' + file;
+  await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'mixed-summary.md');
+  assert.equal(await run(s.deps), 1);
+  assert.equal(parseSections(s.gh.issues[0].body).get('B'), priorB);
+  const summary = await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /### A[\s\S]*A reading pass failed\.[\s\S]*### B[\s\S]*B structural pass failed\./);
+  assert.doesNotMatch(summary, /No problems found/);
+});
+
+for (const recovery of ['disabled', 'evicted', 'load failed', 'save failed']) test(`an unchanged daily result retains its incomplete status when recovery is ${recovery}`, async () => {
+  const s = await setup({ mode: 'daily' });
+  if (recovery === 'disabled') s.deps.env.CF_ACTION_RESULTS_CACHE = 'false';
+  else s.deps.resultStore = {
+    save: async () => { if (recovery === 'save failed') throw Error('cache unavailable'); },
+    load: async () => { if (recovery === 'load failed') throw Error('cache unavailable'); return null; },
+  };
+  const recorded = await setAnalysisResult(s, { analysisComplete: false, warnings: ['The structural pass failed; no structural proposals this time.'] });
+  assert.equal(await run(s.deps), 1);
+  const section = parseSections(s.gh.issues[0].body).get('A');
+  setClock(s, '2026-12-19T20:00:00Z');
+  await setAnalysisResult(s, { analysisComplete: true, warnings: [], ci: { comparison: 'unchanged', baseline: { checkId: recorded.stdout.checkId, commit: s.deps.target.sha } } }, 'daily-unchanged');
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'unchanged-summary.md');
+  s.annotations.length = 0;
+  assert.equal(await run(s.deps), 1);
+  assert.equal(s.gh.issues[0].state, 'open');
+  assert.equal(parseSections(s.gh.issues[0].body).get('A'), section);
+  for (const text of [s.gh.issues[0].body, await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8')]) {
+    assert.match(text, /Analysis incomplete\./);
+    assert.match(text, /The structural pass failed; no structural proposals this time\./);
+    assert.doesNotMatch(text, /No problems found|closed-clean/);
+  }
+  assert.ok(s.annotations.some(a => a.kind === 'error' && /A: Analysis incomplete\./.test(a.message)));
+});
+
+for (const status of [403, 503]) test(`an unchanged incomplete agent still fails the job when another agent's issue update returns ${status}`, async () => {
+  const s = await setup({ mode: 'daily', agents: 2 });
+  s.deps.env.CF_ACTION_RESULTS_CACHE = 'false';
+  await setAnalysisResult(s, { analysisComplete: false, warnings: ['A reading pass failed.'] });
+  s.deps.env.CF_FAKE_CLI_FIXTURES += ',' + (await fakeOptions(['daily-recorded-clean'])).env.CF_FAKE_CLI_FIXTURES;
+  assert.equal(await run(s.deps), 1);
+  const previousBody = s.gh.issues[0].body;
+  setClock(s, '2026-12-19T20:00:00Z');
+  await setAnalysisResult(s, { analysisComplete: true, warnings: [] }, 'daily-unchanged');
+  s.deps.env.CF_FAKE_CLI_FIXTURES += ',' + (await fakeOptions(['daily-recorded'])).env.CF_FAKE_CLI_FIXTURES;
+  await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
+  s.deps.env.GITHUB_STEP_SUMMARY = join(s.deps.tempDir, 'failed-update-summary.md');
+  s.annotations.length = 0;
+  let attempts = 0;
+  s.gh.updateIssue = async () => { attempts++; throw new GitHubError(status, 'GitHub could not update the issue.'); };
+  const exit = await run(s.deps);
+  assert.equal(exit, 1);
+  assert.ok(s.annotations.some(a => a.kind === 'error' && a.message === `A: Analysis incomplete. ${discussionsHelp}`));
+  const summary = await readFile(s.deps.env.GITHUB_STEP_SUMMARY, 'utf8');
+  assert.match(summary, /### A[\s\S]*Analysis incomplete\.[\s\S]*A reading pass failed\.[\s\S]*### B[\s\S]*Approval is missing/);
+  assert.doesNotMatch(summary, /No problems found/);
+  assert.equal(s.gh.issues[0].body, previousBody);
+  assert.equal(s.gh.issues[0].state, 'open');
+  assert.equal(attempts, status === 403 ? 1 : 3);
+  assert.equal(s.calls.length, 4, 'publication retries must not rerun either analysis');
+});
+
+test('a blocked agent retains its earlier incomplete PR result beside another agent\'s current result', async () => {
+  const s = await setup({ agents: 2, github: { pullFiles: ['skills/counterfact/SKILL.md', 'b.md'] } });
+  await setAnalysisResult(s, { analysisComplete: false });
+  assert.equal(await run(s.deps), 1);
+  s.deps.env.CF_FAKE_CLI_FIXTURES = (await fakeOptions(['done-without-ci', 'pr-new-and-fixed'])).env.CF_FAKE_CLI_FIXTURES;
+  await writeFile(s.deps.env.CF_FAKE_CLI_COUNTER, '0');
+  assert.equal(await run(s.deps), 0);
+  assert.match(s.gh.comments[0].body, /### A[\s\S]*last check that ran[\s\S]*Analysis incomplete\.[\s\S]*### B[\s\S]*Approval is missing/);
+});
+
+
 for (const picking of [undefined, '0']) test(`configuration-only PR with unavailable base checks configured agents, file picking ${picking ?? 'default'}`, async () => {
   const s = await setup({ agents: 2, github: { pullFiles: ['counterfact.yml'] } });
   if (picking) s.deps.env.CF_CI_FILE_PICKING = picking;

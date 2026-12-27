@@ -1,6 +1,7 @@
 import { copy, failureMessage } from './copy.mjs';
 import { toInertText } from './inert.mjs';
 import { httpsUrl } from './url.mjs';
+import { isAnalysisComplete, analysisIncompleteMessage } from './analysis.mjs';
 export const MARKER = copy.marker;
 export const LATEST_START = '<!-- counterfact-action:latest -->';
 export const LATEST_END = '<!-- /counterfact-action:latest -->';
@@ -8,6 +9,7 @@ export const MAX_BODY_CHARS = 60_000;
 export const codeText = text => String(text ?? '').replaceAll('`', "'").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ').replaceAll('@', '@\u2060');
 
 export function renderFailure(name, outcome, unreadableMessage = undefined) {
+  if (outcome.kind === 'ok' && !isAnalysisComplete(outcome.result)) return failureMessage(analysisIncompleteMessage(outcome.result), toInertText);
   if (outcome.capacityNotice) return outcome.capacityNotice;
   if (outcome.unreadableField) return failureMessage(unreadableMessage ?? copy.resultUnreadable(name, outcome.unreadableField), text => [toInertText(text), outcome.diagnostics ? toInertText(outcome.diagnostics) : null].filter(Boolean).join('\n\n'));
   const cause = outcome.cause ?? (outcome.budgetExhausted ? 'budget' : outcome.kind === 'input' ? 'input' : 'service');
@@ -186,12 +188,16 @@ export function renderComment({ shortSha, branch, agents, oncePerPeriod = true, 
     }
     if (outcome.kind !== 'ok') continue;
     const r = outcome.result;
-    if (r.analyzedFiles?.length === 0) parts.push(copy.noFilesToCheck);
+    const complete = isAnalysisComplete(r);
+    if (!complete) parts.push(renderFailure(agent.name, outcome));
+    if (complete && r.analyzedFiles?.length === 0) parts.push(copy.noFilesToCheck);
     else if (r.comparison === 'no_baseline') {
-      parts.push(copy.noBaseline(codeText(branch)), copy.findingsHeading + '\n\n' + renderFindings(r.findings, Infinity).text);
+      if (complete) parts.push(copy.noBaseline(codeText(branch)));
+      if (r.findings.length || complete) parts.push(copy.findingsHeading + '\n\n' + renderFindings(r.findings, Infinity).text);
     } else if (r.comparison === 'compared') {
-      parts.push(r.newFindings.length ? copy.newHeading + '\n\n' + renderFindings(r.newFindings, Infinity).text : copy.noNew);
-      if (r.fixedFindings.length) parts.push(copy.fixedHeading + '\n\n' + renderFindings(r.fixedFindings, Infinity).text);
+      if (r.newFindings.length) parts.push(copy.newHeading + '\n\n' + renderFindings(r.newFindings, Infinity).text);
+      else if (complete) parts.push(copy.noNew);
+      if (complete && r.fixedFindings.length) parts.push(copy.fixedHeading + '\n\n' + renderFindings(r.fixedFindings, Infinity).text);
       if (agent.staleBaseline) parts.push(copy.staleBaseline(codeText(branch), codeText(agent.staleBaseline.commit.slice(0, 7))));
       if (agent.comparisonUnavailable) parts.push(copy.comparisonUnavailable);
     }

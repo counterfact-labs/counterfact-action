@@ -45,7 +45,7 @@ function keepBlockedResults(body, previousBody, preserveAgents) {
   const previous = agentSections(previousBody), current = agentSections(body);
   for (const heading of [...preserveAgents].sort((a, b) => (current.get(b)?.start ?? -1) - (current.get(a)?.start ?? -1))) {
     const prior = previous.get(heading), slot = current.get(heading);
-    const resultAt = prior && [copy.newHeading, copy.findingsHeading, copy.noNew, copy.noFilesToCheck].map(text => prior.text.indexOf('\n\n' + text)).filter(index => index >= 0);
+    const resultAt = prior && [copy.newHeading, copy.findingsHeading, copy.noNew, copy.noFilesToCheck, copy.analysisIncomplete].map(text => prior.text.indexOf('\n\n' + text)).filter(index => index >= 0);
     if (!slot || !resultAt?.length) continue;
     const prefix = `${heading}\n\n`;
     const note = `${copy.lastCheckNote.trim()}\n\n`;

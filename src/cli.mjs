@@ -124,6 +124,10 @@ export function classify({ exitCode, stdout, stderr = '', timedOut = false, spaw
   const error = json.error;
   if (error?.class === 'out_of_runs' || exitCode === 4) return classifyRefusal({ ...error, planUrl: httpsUrl(error?.planUrl) });
   if (exitCode === 0 && json.status === 'done' && error === null) {
+    if (json.analysisComplete !== undefined && json.analysisComplete !== null && typeof json.analysisComplete !== 'boolean') return unreadable(false, 'analysisComplete');
+    if (json.analysisComplete !== undefined && json.warnings !== undefined && (!Array.isArray(json.warnings) || !json.warnings.every(warning => typeof warning === 'string'))) return unreadable(false, 'warnings');
+    const completeness = json.analysisComplete === undefined ? {} : { analysisComplete: json.analysisComplete,
+      ...(json.warnings === undefined ? {} : { warnings: json.warnings }), ...(json.limitReached === true ? { limitReached: true } : {}) };
     if (!json.ci) return unreadable(false, 'ci');
     if (!comparisons.includes(json.ci.comparison)) return unreadable(false, 'ci.comparison');
     if (!validFindings(json.findings)) return unreadable(false, 'findings');
@@ -133,6 +137,7 @@ export function classify({ exitCode, stdout, stderr = '', timedOut = false, spaw
     if (compared && !Array.isArray(json.newFindingIds)) return unreadable(false, 'newFindingIds');
     if (compared && !validFindings(json.fixedFindings)) return unreadable(false, 'fixedFindings');
     return { kind: 'ok', result: { comparison: json.ci.comparison, findings: json.findings, newFindings: compared ? json.findings.filter(f => json.newFindingIds.includes(f.id)) : [], fixedFindings: compared ? json.fixedFindings : [], baseline: json.ci.baseline ?? null,
+      ...completeness,
       ...(typeof json.checkId === 'string' ? { checkId: json.checkId } : {}),
       ...(json.analyzedFiles === undefined ? {} : { analyzedFiles: json.analyzedFiles }),
       ...(json.omittedFiles === undefined ? {} : { omittedFiles: json.omittedFiles }),

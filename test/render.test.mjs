@@ -5,6 +5,61 @@ import { uncheckedNotice } from '../src/render.mjs';
 const discussionsHelp = 'Questions? Ask in GitHub Discussions: https://github.com/counterfact-labs/counterfact-action/discussions';
 export async function report(name,label='Counterfact skill'){const f=await fixture(name);return {name:label,outcome:classify({...f,stdout:typeof f.stdout==='string'?f.stdout:JSON.stringify(f.stdout)}),staleBaseline:null};}
 const comment=agents=>renderComment({shortSha:'abc1234',branch:'main',agents});
+for (const comparison of ['compared', 'no_baseline', 'recorded', 'unchanged', 'superseded']) {
+  for (const analyzedFiles of [undefined, []]) test(`incomplete ${comparison} reports never claim a clean or empty analysis, analyzed files: ${JSON.stringify(analyzedFiles)}`, async () => {
+    const agent = await report('pr-no-new', 'A');
+    Object.assign(agent.outcome.result, { comparison, findings: [], analysisComplete: false, warnings: ['The structural pass failed; no structural proposals this time.'], analyzedFiles });
+    agent.sha = 'abc1234';
+    const bodies = [comment([agent])];
+    if (comparison !== 'superseded') bodies.push(renderIssue({ previousBody: null, branch: 'main', date: 'December 27, 2026', agents: [agent] }));
+    for (const body of bodies) {
+      assert.match(body, /Analysis incomplete\./);
+      assert.match(body, /The structural pass failed; no structural proposals this time\./);
+      assert.doesNotMatch(body, /No (?:new )?(?:problems|findings)|no files to check/i);
+      assert.doesNotMatch(body, /this list shows every finding|Fixed by this pull request/);
+      assert.equal(body.split(discussionsHelp).length - 1, 1);
+    }
+  });
+}
+
+test('incomplete reports keep available findings and make CLI warnings inert', async () => {
+  const agent = await report('pr-new-and-fixed', 'A');
+  Object.assign(agent.outcome.result, { analysisComplete: false, warnings: ['Failed [check](https://evil.test) @team <details>'] });
+  const pr = comment([agent]);
+  assert.doesNotMatch(pr, /Fixed by this pull request|Two rules conflict/);
+  agent.outcome.result.comparison = 'recorded'; agent.sha = 'abc1234';
+  const issue = renderIssue({ previousBody: null, branch: 'main', date: 'December 27, 2026', agents: [agent] });
+  for (const body of [pr, issue]) {
+    assert.match(body, /Analysis incomplete\./);
+    assert.match(body, /Approval is missing/);
+    assert.doesNotMatch(body, /@team|\]\(https:\/\/evil|<details>$/m);
+  }
+});
+
+test('incomplete reports explain a spending limit even without CLI warnings', async () => {
+  const agent = await report('pr-no-new', 'A');
+  Object.assign(agent.outcome.result, { analysisComplete: false, warnings: [], limitReached: true });
+  const pr = comment([agent]);
+  agent.outcome.result.comparison = 'recorded'; agent.sha = 'abc1234';
+  for (const body of [pr, renderIssue({ previousBody: null, branch: 'main', date: 'December 27, 2026', agents: [agent] })]) {
+    assert.match(body, /Analysis incomplete\./);
+    assert.match(body, /Some checks were skipped to keep this analysis within its spending limit\./);
+    assert.doesNotMatch(body, /No (?:new )?problems found/);
+  }
+});
+
+for (const fixtureName of ['service-unavailable', 'run-capacity', 'remote-required', 'out-of-runs', 'daily-run-limit']) {
+  for (const failurePosts of [true, false]) for (const oncePerPeriod of [true, false]) test(`${fixtureName}: failure rendering ignores completeness, failure posts: ${failurePosts}, period notices: ${oncePerPeriod}`, async () => {
+    const agent = await report(fixtureName, 'A'); agent.sha = 'abc1234';
+    if (fixtureName === 'run-capacity') agent.outcome.capacityNotice = 'Counterfact will retry automatically.';
+    const render = () => [renderComment({ shortSha: 'abc1234', branch: 'main', agents: [agent], failurePosts, oncePerPeriod }),
+      renderIssue({ previousBody: null, branch: 'main', date: 'December 27, 2026', agents: [agent], failurePosts, oncePerPeriod }), uncheckedNotice([agent], failurePosts)];
+    const previous = render();
+    Object.assign(agent.outcome, { analysisComplete: false, warnings: ['A pass failed.'] });
+    assert.deepEqual(render(), previous);
+  });
+}
+
 for (const fixture of ['service-unavailable', 'service-unreachable', 'run-capacity', 'garbage', 'done-without-ci', 'input-empty-token']) {
   test(`${fixture}: the failure comment ends with the Discussions sentence once`, async () => {
     const body = comment([await report(fixture)]);

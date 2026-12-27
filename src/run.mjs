@@ -13,11 +13,12 @@ import { validCapacityRequest, retryGitHub } from './request.mjs';
 import { renderComment, plainNotChecked, uncheckedNotice, renderForkComment, renderNotChangedComment, renderNotConnectedComment, renderConfigErrorComment, configErrorNotice } from './render.mjs';
 import { upsertComment, stopCapacityComment, findOwnComment, readCapacityRequest } from './comment.mjs';
 import { refusalMarker } from './refusal.mjs';
-import { findIssue, publishIssue, publishConnectIssue, renderIssue, resultsRecoveryNotice } from './issue.mjs';
+import { findIssue, publishIssue, publishConnectIssue, renderIssue, resultsRecoveryNotice, retainedIncompleteSections } from './issue.mjs';
 import { resolveCredential, OidcPermissionError } from './oidc.mjs';
 import { annotate as productionAnnotate, failureDetail } from './annotate.mjs';
 import { createRedactor, reportTokens } from './redact.mjs';
 import { createResultStore } from './results.mjs';
+import { isAnalysisComplete, analysisIncompleteMessage } from './analysis.mjs';
 
 // Installing the pinned CLI is checked once, so a version npm cannot provide fails the job instead of reading as an outage.
 async function resolveCli(cli, env, deadline, now) {
@@ -74,8 +75,11 @@ export async function run(deps) {
       annotate('warning', copy.commentFailed(error.message)); await summary(copy.commentFailed(error.message)); return 0;
     }
   }
-  async function dailyPublish(failure = null) {
+  async function dailyPublish(failure = null, includeSummary = false) {
     let recoveryWarned = false;
+    let retainedIncomplete = [];
+    const options = { branch: redact(branch), date: pacificDate(new Date(now()).toISOString()), agents: redactTree(reports), now: now(), oncePerPeriod, failurePosts };
+    let summaryBody = includeSummary ? renderIssue({ ...options, previousBody: null, retainSuperseded: false }) : null;
     try {
       await retryGitHub(async () => {
         const previous = await findIssue(github);
@@ -85,18 +89,28 @@ export async function run(deps) {
           annotate(recovery.kind, recovery.message);
           if (recovery.kind === 'warning') await summary(recovery.message);
         }
-        const body = renderIssue({ previousBody: previous?.body ?? null, branch: redact(branch), date: pacificDate(new Date(now()).toISOString()), agents: redactTree(reports), failure, now: now(), oncePerPeriod, failurePosts });
-        const clean = !failure && reports.every(r => r.outcome.kind === 'ok' || r.outcome.kind === 'empty');
-        await publishIssue(github, { previous, body: body === null ? null : redact(body), clean, failed: failurePosts && (Boolean(failure) || reports.some(r => r.outcome.kind === 'input' || (r.outcome.kind === 'service' && !r.outcome.capacityNotice))),
+        const body = renderIssue({ ...options, previousBody: previous?.body ?? null, failure });
+        retainedIncomplete = env.CF_ANALYSIS_COMPLETENESS === '0' ? [] : retainedIncompleteSections(body ?? previous?.body, reports);
+        if (retainedIncomplete.length && includeSummary) summaryBody = renderIssue({ ...options, previousBody: null, retainSuperseded: false, retainedSections: retainedIncomplete });
+        const incomplete = retainedIncomplete.length > 0 || reports.some(r => !isAnalysisComplete(r.outcome));
+        const clean = !failure && !incomplete && reports.every(r => r.outcome.kind === 'ok' || r.outcome.kind === 'empty');
+        await publishIssue(github, { previous, body: body === null ? null : redact(body), clean, failed: incomplete || (failurePosts && (Boolean(failure) || reports.some(r => r.outcome.kind === 'input' || (r.outcome.kind === 'service' && !r.outcome.capacityNotice)))),
           runsExhausted: reports.some(r => r.outcome.runsExhausted), capacityWaiting: reports.some(r => r.outcome.capacityNotice), oncePerPeriod });
       }, sleep);
-      return 0;
+      if (summaryBody) await summary(summaryBody);
+      return retainedIncomplete.length ? 1 : 0;
     } catch (error) {
+      if (summaryBody) await summary(summaryBody);
       const message = error.status === 403 ? copy.issuePermission : copy.issueFailed(branch, error.message);
       annotate('log', failureDetail('daily_issue', error));
       annotate(error.status === 403 ? 'error' : 'warning', message);
       await summary(message);
-      return error.status === 403 ? 1 : 0;
+      return retainedIncomplete.length || error.status === 403 ? 1 : 0;
+    } finally {
+      for (const { name, section } of retainedIncomplete) {
+        annotate('error', failureMessage(`${name}: ${copy.analysisIncomplete}`));
+        if (!summaryBody) await summary(section);
+      }
     }
   }
   async function failureOutput(message, retryMessage = null, { config = false, prefix = copy.actionStopped } = {}) {
@@ -231,7 +245,7 @@ export async function run(deps) {
       if (outcome.kind === 'out_of_runs') { refused = outcome; refusedAt = startedAt; annotate('warning', copy.outOfRunsWarning(agent.name, oncePerPeriod ? plainNotChecked(outcome) : outcome.legacyWarningMessage)); }
       if (outcome.kind === 'service' && (!capacityWaiting || !outcome.retryable || outcome.capacity === false)) annotate('warning', outcome === timeLimit ? outcome.message : outcome.unreadableField ? copy.resultUnreadable(agent.name, outcome.unreadableField) : copy.unavailableWarning(agent.name, outcome.message));
       if (outcome.kind === 'input') annotate('error', copy.cliInputError(agent.name, outcome.message));
-      if (outcome.kind === 'empty' || (outcome.kind === 'ok' && outcome.result.analyzedFiles?.length === 0)) annotate('notice', copy.agentNoFiles(agent.name));
+      if (outcome.kind === 'empty' || (outcome.kind === 'ok' && isAnalysisComplete(outcome.result) && outcome.result.analyzedFiles?.length === 0)) annotate('notice', copy.agentNoFiles(agent.name));
       else if (daily && outcome.kind === 'ok') {
         const notice = { recorded: copy.baselineRecorded, superseded: copy.baselineSuperseded, unchanged: (_branch, name) => copy.baselineUnchanged(name) }[outcome.result.comparison];
         if (notice) annotate('notice', notice(branch, agent.name));
@@ -252,6 +266,12 @@ export async function run(deps) {
           else { annotate('warning', copy.resultsSaveFailed); await summary(copy.resultsSaveFailed); }
         }
       }
+      // A cached report may predate disabling completeness in the workflow.
+      if (report.outcome.kind === 'ok' && env.CF_ANALYSIS_COMPLETENESS === '0') {
+        report = { ...report, outcome: { ...report.outcome, result: { ...report.outcome.result } } };
+        for (const field of ['analysisComplete', 'warnings', 'limitReached']) delete report.outcome.result[field];
+      }
+      if (report.outcome.kind === 'ok' && !isAnalysisComplete(report.outcome.result)) annotate('error', failureMessage(`${agent.name}: ${analysisIncompleteMessage(report.outcome.result)}`));
       reports.push(report);
     }
     if (capacityWaiting && waitingForCapacity) {
@@ -265,10 +285,10 @@ export async function run(deps) {
       for (const report of reports) if (report.outcome === waitingForCapacity) report.outcome = { ...report.outcome, capacityNotice: deferred.message };
     }
     const inputFailed = reports.some(r => r.outcome.kind === 'input');
+    const incomplete = reports.some(r => !isAnalysisComplete(r.outcome));
     if (daily) {
-      await summary(renderIssue({ previousBody: null, branch: redact(branch), date: pacificDate(new Date(now()).toISOString()), agents: redactTree(reports), now: now(), oncePerPeriod, failurePosts }));
-      const publicationFailed = await dailyPublish();
-      return inputFailed || publicationFailed ? 1 : 0;
+      const publicationFailed = await dailyPublish(null, true);
+      return inputFailed || incomplete || publicationFailed ? 1 : 0;
     }
     let mainHead;
     for (const report of reports) {
@@ -303,7 +323,7 @@ export async function run(deps) {
       hasResults ? null : uncheckedNotice(redactTree(reports), failurePosts),
       reports.filter(report => report.outcome.capacityNotice || (partialResults && hasResults && !['ok', 'empty'].includes(report.outcome.kind))).map(report => copy.agentHeading(toInertText(redact(report.name)))));
     if (failOnNew) annotate('error', copy.failOnNew(newCount));
-    return inputFailed || commentFailed || failOnNew ? 1 : 0;
+    return inputFailed || incomplete || commentFailed || failOnNew ? 1 : 0;
   } catch (error) {
     if (error instanceof ConfigError) {
       if (error.cause instanceof Error) annotate('log', failureDetail('agent_files', error.cause));
