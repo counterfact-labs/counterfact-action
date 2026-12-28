@@ -1004,9 +1004,9 @@ test('a CLI that cannot be installed fails the job loudly before any analysis', 
   assert.equal(resolves.length, 3);
   assert.equal(s.calls.length, 3);
   assert.deepEqual(s.sleeps, [15000, 30000]);
-  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.16 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry. ' + discussionsHelp }]);
+  assert.deepEqual(s.annotations, [{ kind: 'error', message: 'The Counterfact CLI 0.4.17 could not be installed from npm, so nothing was checked. Run the job again, and check that the runner can reach the npm registry. ' + discussionsHelp }]);
   assert.equal(s.gh.issues.length, 1);
-  assert.match(s.gh.issues[0].body, /CLI 0.4.16 could not be installed/);
+  assert.match(s.gh.issues[0].body, /CLI 0.4.17 could not be installed/);
 });
 
 test('a CLI that installs runs the analysis', async () => {
